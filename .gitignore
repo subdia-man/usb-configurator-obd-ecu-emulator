@@ -1,0 +1,35 @@
+# Зависимости Node.js (самый тяжелый мусор, восстанавливается через npm install)
+node_modules/
+
+# Папки сборки готового .exe (electron-builder / electron-forge)
+dist/
+out/
+build/
+release/
+
+# Логи и кэш npm
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+.npm
+.eslintcache
+
+# Системные файлы Windows и macOS
+Thumbs.db
+desktop.ini
+.DS_Store
+
+# Локальные настройки редакторов кода (VS Code и др.)
+.vscode/
+.idea/
+*.swp
+*.swo
+
+# Переменные окружения и секреты (если появятся в будущем)
+.env
+.env.local
+
+# Временные тестовые конфиги и бинарники, которые вы будете генерить при отладке
+# (раскомментируйте строки ниже, если не хотите хранить тестовые файлы в Git)
+# *.bin
+# test_config.json
