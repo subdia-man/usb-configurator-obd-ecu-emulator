@@ -2,52 +2,124 @@
 <html lang="ru">
 <head>
   <meta charset="UTF-8">
-  <title>USB Конфигуратор устройства</title>
+  <title>Эмулятор ЭБУ — OBD-II Service 01</title>
   <style>
-    body { font-family: sans-serif; padding: 20px; max-width: 600px; margin: auto; }
-    .row { margin-bottom: 15px; }
-    label { display: block; margin-bottom: 5px; font-weight: bold; }
-    input, select, button { padding: 8px; font-size: 14px; }
-    progress { width: 100%; height: 24px; margin-top: 10px; }
-    #status { margin-top: 10px; font-weight: bold; }
+    * { box-sizing: border-box; }
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      padding: 20px 28px;
+      max-width: 980px;
+      margin: auto;
+      background-color: #f8f9fa;
+      color: #202124;
+    }
+    h2 { margin-top: 0; margin-bottom: 16px; }
+
+    /* Панель настроек COM-порта в одну строку */
+    .connection-bar {
+      display: flex;
+      gap: 20px;
+      align-items: flex-end;
+      background: #ffffff;
+      padding: 14px 16px;
+      border: 1px solid #dadce0;
+      border-radius: 8px;
+      margin-bottom: 16px;
+    }
+    .conn-group { display: flex; flex-direction: column; gap: 6px; }
+    .conn-controls { display: flex; gap: 8px; }
+
+    /* Сетка параметров: по 2 карточки в ряд */
+    .pid-grid {
+      display: grid;
+      grid-template-columns: repeat(2, 1fr);
+      gap: 12px;
+      margin-bottom: 18px;
+    }
+    .pid-card {
+      background: #ffffff;
+      border: 1px solid #dadce0;
+      border-radius: 8px;
+      padding: 12px 14px;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+    }
+
+    label { display: block; margin-bottom: 6px; font-weight: 600; font-size: 13.5px; }
+    .hint { display: block; font-size: 11.5px; color: #5f6368; font-weight: normal; margin-top: 2px; }
+    .input-group { display: flex; align-items: center; gap: 8px; margin-top: 4px; }
+
+    input, select, button { padding: 7px 10px; font-size: 13.5px; border-radius: 4px; border: 1px solid #dadce0; }
+    input[type="number"] { width: 115px; font-weight: 600; }
+    input.invalid { border: 2px solid #d93025; background-color: #fce8e6; }
+
+    .phys-badge {
+      flex: 1;
+      background-color: #f1f3f4;
+      border: 1px solid #dadce0;
+      border-radius: 4px;
+      padding: 7px 9px;
+      font-family: monospace;
+      font-size: 12.5px;
+      color: #1a73e8;
+      font-weight: bold;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .phys-badge.error { color: #d93025; background-color: #fce8e6; border-color: #d93025; }
+
+    /* Нижняя панель управления и прогресса */
+    .footer-panel {
+      background: #ffffff;
+      border: 1px solid #dadce0;
+      border-radius: 8px;
+      padding: 14px 16px;
+    }
+    .actions { display: flex; gap: 12px; flex-wrap: wrap; margin-bottom: 12px; }
+    button { cursor: pointer; background-color: #ffffff; transition: background 0.15s; }
+    button:hover:not(:disabled) { background-color: #f1f3f4; }
+    #sendBtn { background-color: #1a73e8; color: white; border: none; font-weight: 600; }
+    #sendBtn:hover:not(:disabled) { background-color: #1557b0; }
+    button:disabled { opacity: 0.6; cursor: not-allowed; }
+
+    progress { width: 100%; height: 18px; }
+    #status { margin-top: 8px; font-weight: 600; font-size: 13.5px; }
+    .error-text { color: #d93025; }
   </style>
 </head>
 <body>
-  <h2>Настройки устройства</h2>
+  <h2>OBD-II Service 01 — Параметры ЭБУ</h2>
 
-  <div class="row">
-    <label>COM-порт устройства:</label>
-    <select id="portSelect"></select>
-    <button id="refreshBtn">Обновить</button>
+  <div class="connection-bar">
+    <div class="conn-group">
+      <label for="portSelect" style="margin:0;">COM-порт устройства:</label>
+      <div class="conn-controls">
+        <select id="portSelect" style="min-width: 240px;"></select>
+        <button id="refreshBtn" type="button">Обновить</button>
+      </div>
+    </div>
+
+    <div class="conn-group">
+      <label for="baudSelect" style="margin:0;">Скорость (Baud Rate):</label>
+      <select id="baudSelect">
+        <option value="9600">9600</option>
+        <option value="115200" selected>115200</option>
+      </select>
+    </div>
   </div>
 
-  <div class="row">
-    <label>Скорость (Baud Rate):</label>
-    <select id="baudSelect">
-      <option value="9600">9600</option>
-      <option value="115200" selected>115200</option>
-    </select>
-  </div>
+  <!-- Карточки PID генерируются автоматически из renderer.js в порядке возрастания -->
+  <div id="pidGrid" class="pid-grid"></div>
 
-  <hr>
+  <div class="footer-panel">
+    <div class="actions">
+      <button id="loadJsonBtn" type="button">Загрузить из JSON</button>
+      <button id="saveJsonBtn" type="button">Сохранить в JSON</button>
+      <button id="sendBtn" type="button">Отправить BIN по USB</button>
+    </div>
 
-  <div class="row">
-    <label>Параметр 1 (число uint16):</label>
-    <input type="number" id="param1" value="1000">
-  </div>
-
-  <div class="row">
-    <label>Параметр 2 (коэффициент float):</label>
-    <input type="number" step="0.01" id="param2" value="3.14">
-  </div>
-
-  <div class="row">
-    <label><input type="checkbox" id="modeCheck" checked> Активный режим</label>
-  </div>
-
-  <button id="sendBtn">Сохранить и прошить по USB</button>
-
-  <div class="row">
     <progress id="progressBar" value="0" max="100"></progress>
     <div id="status">Готов к работе</div>
   </div>

@@ -2,7 +2,8 @@ const { contextBridge, ipcRenderer } = require('electron');
 
 contextBridge.exposeInMainWorld('api', {
   getPorts: () => ipcRenderer.invoke('get-ports'),
-  saveAndSend: (payload) => ipcRenderer.invoke('save-and-send', payload),
-  // Подписка на события прогресса от главного процесса
+  saveJson: (settings) => ipcRenderer.invoke('save-json', settings),
+  loadJson: () => ipcRenderer.invoke('load-json'),
+  sendBinary: (payload) => ipcRenderer.invoke('send-binary', payload),
   onProgress: (callback) => ipcRenderer.on('transfer-progress', (_event, value) => callback(value))
 });
