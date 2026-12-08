@@ -9,6 +9,8 @@ contextBridge.exposeInMainWorld('api', {
   saveBin: (settings) => ipcRenderer.invoke('save-bin', settings),
   previewBin: (settings) => ipcRenderer.invoke('preview-bin', settings),
   sendBinary: (settings) => ipcRenderer.invoke('send-binary', settings),
+  fetchEcuCatalog: () => ipcRenderer.invoke('fetch-ecu-catalog'),
+  downloadEcuSlot: (slotIndex) => ipcRenderer.invoke('download-ecu-slot', slotIndex),
   onProgress: (callback) => ipcRenderer.on('transfer-progress', (_event, value) => callback(value)),
   onDisconnected: (callback) => ipcRenderer.on('device-disconnected', (_event, reason) => callback(reason))
 });

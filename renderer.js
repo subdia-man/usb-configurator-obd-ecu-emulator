@@ -26,6 +26,12 @@ const hexModalBody = document.getElementById('hexModalBody');
 const closeHexModalBtn = document.getElementById('closeHexModalBtn');
 const copyHexBtn = document.getElementById('copyHexBtn');
 const okHexModalBtn = document.getElementById('okHexModalBtn');
+const fetchEcuBtn = document.getElementById('fetchEcuBtn');
+const ecuCatalogModal = document.getElementById('ecuCatalogModal');
+const ecuCatalogTitle = document.getElementById('ecuCatalogTitle');
+const ecuCatalogBody = document.getElementById('ecuCatalogBody');
+const closeCatalogModalBtn = document.getElementById('closeCatalogModalBtn');
+const cancelCatalogModalBtn = document.getElementById('cancelCatalogModalBtn');
 
 const ALL_PIDS = window.SERVICE_01_PIDS;
 const VEHICLES = window.VEHICLE_CATALOG;
@@ -124,6 +130,7 @@ function updateConnectionUI(connected) {
     portSelect.disabled = true;
     baudSelect.disabled = true;
     refreshBtn.disabled = true;
+    fetchEcuBtn.disabled = false;
     sendBtn.disabled = false;
   } else {
     connectBtn.textContent = 'Подключиться';
@@ -133,6 +140,7 @@ function updateConnectionUI(connected) {
     portSelect.disabled = false;
     baudSelect.disabled = false;
     refreshBtn.disabled = false;
+    fetchEcuBtn.disabled = true;
     sendBtn.disabled = true;
   }
 }
@@ -380,6 +388,7 @@ function setTransferButtonsDisabled(state) {
   saveJsonBtn.disabled = state;
   previewBinBtn.disabled = state;
   saveBinBtn.disabled = state;
+  fetchEcuBtn.disabled = state || !isConnected;
   sendBtn.disabled = state || !isConnected;
   connectBtn.disabled = state;
 }
@@ -568,6 +577,107 @@ closeHexModalBtn.addEventListener('click', () => hexModal.classList.remove('open
 okHexModalBtn.addEventListener('click', () => hexModal.classList.remove('open'));
 hexModal.addEventListener('click', (e) => {
   if (e.target === hexModal) hexModal.classList.remove('open');
+});
+
+// Запрос списка конфигураций из Flash-памяти МК
+fetchEcuBtn.addEventListener('click', async () => {
+  if (!isConnected) {
+    setStatus('Ошибка: сначала установите связь с МК!', 'error');
+    return;
+  }
+
+  setTransferButtonsDisabled(true);
+  setStatus('Запрос списка конфигураций из Flash ЭБУ (0xAA, 0xBB, 0x06)...');
+
+  try {
+    const result = await window.api.fetchEcuCatalog();
+
+    if (!result.success) {
+      setStatus(`Ошибка чтения каталога: ${result.error}`, 'error');
+      return;
+    }
+
+    if (!result.slots || result.slots.length === 0) {
+      setStatus('Во Flash-памяти ЭБУ не найдено сохранённых конфигураций', 'error');
+      return;
+    }
+
+    renderEcuCatalogModal(result.slots);
+    setStatus(`Найдено конфигураций во Flash: ${result.slots.length}. Выберите нужную в окне.`);
+  } catch (err) {
+    setStatus(`Ошибка выгрузки: ${err.message}`, 'error');
+  } finally {
+    setTransferButtonsDisabled(false);
+  }
+});
+
+// Отрисовка списка найденных во Flash слотов
+function renderEcuCatalogModal(slots) {
+  ecuCatalogTitle.textContent = `Конфигурации во Flash-памяти ЭБУ (${slots.length} шт.)`;
+  const listDiv = document.createElement('div');
+  listDiv.className = 'slot-list';
+
+  slots.forEach((slot) => {
+    const makeObj = VEHICLES.find((v) => v.code === slot.makeCode);
+    const makeCodeHex = '0x' + slot.makeCode.toString(16).toUpperCase().padStart(2, '0');
+    const makeTitle = makeObj ? makeObj.make : `Unknown Make (${makeCodeHex})`;
+
+    const itemEl = document.createElement('div');
+    itemEl.className = 'slot-item';
+    itemEl.innerHTML = `
+      <div class="slot-main">
+        <span class="slot-idx">SLOT #${slot.slotIndex}</span>
+        <div>
+          <div class="slot-title">${makeTitle} — ${slot.model}</div>
+          <div class="hint">Код марки: ${makeCodeHex} • Модель ASCII: "${slot.model}"</div>
+        </div>
+      </div>
+      <div class="slot-meta" title="7 зарезервированных байт дескриптора">RSV: [${slot.reservedHex}]</div>
+    `;
+
+    itemEl.addEventListener('click', () => {
+      ecuCatalogModal.classList.remove('open');
+      downloadSelectedSlot(slot);
+    });
+
+    listDiv.appendChild(itemEl);
+  });
+
+  ecuCatalogBody.innerHTML = '';
+  ecuCatalogBody.appendChild(listDiv);
+  ecuCatalogModal.classList.add('open');
+}
+
+// Скачивание выбранного слота и применение настроек в форму
+async function downloadSelectedSlot(slot) {
+  setTransferButtonsDisabled(true);
+  setProgress(0);
+  setStatus(`Скачивание SLOT #${slot.slotIndex} (${slot.model}) из Flash ЭБУ...`);
+
+  try {
+    const result = await window.api.downloadEcuSlot(slot.slotIndex);
+
+    if (result.success) {
+      applySettings(result.settings);
+      validateAndCollectSettings();
+      setStatus(
+        `Конфигурация "${slot.model}" (${result.byteLength} байт) успешно выгружена из ЭБУ!`,
+        'success'
+      );
+    } else {
+      setStatus(`Ошибка скачивания файла: ${result.error}`, 'error');
+    }
+  } catch (err) {
+    setStatus(`Ошибка разбора файла из ЭБУ: ${err.message}`, 'error');
+  } finally {
+    setTransferButtonsDisabled(false);
+  }
+}
+
+closeCatalogModalBtn.addEventListener('click', () => ecuCatalogModal.classList.remove('open'));
+cancelCatalogModalBtn.addEventListener('click', () => ecuCatalogModal.classList.remove('open'));
+ecuCatalogModal.addEventListener('click', (e) => {
+  if (e.target === ecuCatalogModal) ecuCatalogModal.classList.remove('open');
 });
 
 refreshBtn.addEventListener('click', loadPorts);

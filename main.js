@@ -389,3 +389,279 @@ async function sendFileByProtocol(port, fileBuffer, onProgress) {
   }
 }
 
+// Вспомогательная функция чтения точного количества байт, начиная со стартового байта 0xAA
+function sendAndReceiveExact(port, txPacket, expectedLength, timeoutMs = 1500) {
+  return new Promise((resolve, reject) => {
+    let rxBuffer = Buffer.alloc(0);
+
+    const cleanup = () => {
+      clearTimeout(timer);
+      port.removeListener('data', onData);
+    };
+
+    const timer = setTimeout(() => {
+      cleanup();
+      reject(new Error(`Таймаут ожидания ответа (${expectedLength} байт) от МК`));
+    }, timeoutMs);
+
+    const onData = (chunk) => {
+      rxBuffer = Buffer.concat([rxBuffer, chunk]);
+
+      const startIdx = rxBuffer.indexOf(0xAA);
+      if (startIdx === -1) {
+        rxBuffer = Buffer.alloc(0);
+        return;
+      }
+      if (startIdx > 0) {
+        rxBuffer = rxBuffer.subarray(startIdx);
+      }
+
+      if (rxBuffer.length >= expectedLength) {
+        const packet = Buffer.from(rxBuffer.subarray(0, expectedLength));
+        cleanup();
+        resolve(packet);
+      }
+    };
+
+    port.on('data', onData);
+    if (txPacket) {
+      port.write(txPacket, (err) => {
+        if (err) {
+          cleanup();
+          reject(new Error(`Ошибка записи в порт: ${err.message}`));
+        }
+      });
+    }
+  });
+}
+
+// Специальный приёмник для ответа на запрос 0xAA, 0xB1, 0x06:
+// Возвращает либо 3 байта [0xAA, 0x00, 0x06] (конец списка), либо 17 байт [0xAA, ...16 байт слота...]
+function requestNextCatalogEntry(port, timeoutMs = 1500) {
+  return new Promise((resolve, reject) => {
+    let rxBuffer = Buffer.alloc(0);
+
+    const cleanup = () => {
+      clearTimeout(timer);
+      port.removeListener('data', onData);
+    };
+
+    const timer = setTimeout(() => {
+      cleanup();
+      reject(new Error('Таймаут ожидания записи каталога от МК'));
+    }, timeoutMs);
+
+    const onData = (chunk) => {
+      rxBuffer = Buffer.concat([rxBuffer, chunk]);
+
+      const startIdx = rxBuffer.indexOf(0xAA);
+      if (startIdx === -1) {
+        rxBuffer = Buffer.alloc(0);
+        return;
+      }
+      if (startIdx > 0) {
+        rxBuffer = rxBuffer.subarray(startIdx);
+      }
+
+      // Проверяем: не пришёл ли 3-байтовый ответ конца списка [0xAA, 0x00, 0x06] или ошибка [0xAA, 0xFF, 0x06]
+      if (rxBuffer.length >= 3 && (rxBuffer[1] === 0x00 || rxBuffer[1] === 0xFF) && rxBuffer[2] === 0x06) {
+        // Если байт ровно 3 (с небольшой проверкой, что это не часть 17-байтового пакета)
+        if (rxBuffer.length === 3) {
+          const ack = Buffer.from(rxBuffer.subarray(0, 3));
+          cleanup();
+          resolve(ack);
+          return;
+        }
+      }
+
+      // Если накопилось 17 байт — это полная запись [0xAA, 1Б марка, 8Б модель, 7Б резерв]
+      if (rxBuffer.length >= 17) {
+        const entryPacket = Buffer.from(rxBuffer.subarray(0, 17));
+        cleanup();
+        resolve(entryPacket);
+      }
+    };
+
+    port.on('data', onData);
+    const reqPacket = Buffer.from([0xAA, 0xB1, 0x06]);
+    port.write(reqPacket, (err) => {
+      if (err) {
+        cleanup();
+        reject(new Error(`Ошибка отправки запроса каталога: ${err.message}`));
+      }
+    });
+  });
+}
+
+// Шаг 1 и 2: Вход в режим чтения (0xAA, 0xBB, 0x06) и вычитывание списка слотов из Flash
+ipcMain.handle('fetch-ecu-catalog', async () => {
+  if (!activePort || !activePort.isOpen) {
+    return { success: false, error: 'Сначала нажмите «Подключиться» для установки связи с МК' };
+  }
+
+  try {
+    // 1. Отправляем команду старта чтения из МК: 0xAA, 0xBB, 0x06
+    const initCmd = Buffer.from([0xAA, 0xBB, 0x06]);
+    const initAck = await sendCommandAndWaitResponse(activePort, initCmd, 1500);
+
+    if (initAck[1] === 0xFF) {
+      return { success: false, error: 'МК отклонил запрос на чтение конфигураций (0xAA, 0xFF, 0x06)' };
+    }
+    if (initAck[1] !== 0x00) {
+      return { success: false, error: `Неизвестный ответ МК: 0x${initAck[1].toString(16).toUpperCase()}` };
+    }
+
+    // 2. В цикле запрашиваем записи через 0xAA, 0xB1, 0x06 до получения конца списка (0xAA, 0x00, 0x06)
+    const slots = [];
+    const MAX_SLOTS = 512; // Защита от бесконечного цикла
+
+    for (let slotIndex = 0; slotIndex < MAX_SLOTS; slotIndex++) {
+      const resp = await requestNextCatalogEntry(activePort, 1500);
+
+      // Конец списка: [0xAA, 0x00, 0x06]
+      if (resp.length === 3 && resp[1] === 0x00 && resp[2] === 0x06) {
+        break;
+      }
+      if (resp.length === 3 && resp[1] === 0xFF && resp[2] === 0x06) {
+        return { success: false, error: `Ошибка чтения Flash на слоте #${slotIndex}` };
+      }
+
+      // Парсим 16-байтовый дескриптор (смещение 1..16 в 17-байтовом пакете)
+      const makeCode = resp.readUInt8(1);
+      const modelRaw = resp.subarray(2, 10).toString('ascii').trim();
+      const reservedBytes = Array.from(resp.subarray(10, 17));
+
+      slots.push({
+        slotIndex,
+        makeCode,
+        model: modelRaw || 'Unknown',
+        reservedHex: reservedBytes.map((b) => b.toString(16).toUpperCase().padStart(2, '0')).join(' ')
+      });
+    }
+
+    return { success: true, slots };
+  } catch (err) {
+    return { success: false, error: err.message };
+  }
+});
+
+// Шаг 3: Скачивание выбранного слота по команде [0xAA, 0xB2, Slot_Hi, Slot_Lo, 0x06]
+ipcMain.handle('download-ecu-slot', async (_event, slotIndex) => {
+  if (!activePort || !activePort.isOpen) {
+    return { success: false, error: 'Связь с микроконтроллером не установлена' };
+  }
+
+  try {
+    // 1. Отправляем команду выбора слота: 0xAA, 0xB2, Slot_Hi, Slot_Lo, 0x06
+    const selectCmd = Buffer.alloc(5);
+    selectCmd.writeUInt8(0xAA, 0);
+    selectCmd.writeUInt8(0xB2, 1);
+    selectCmd.writeUInt16BE(Number(slotIndex) & 0xFFFF, 2);
+    selectCmd.writeUInt8(0x06, 4);
+
+    // 2. Ждём от МК 8-байтовый заголовок файла: [0xAA, 0xCC, FileSize_Hi, FileSize_Lo, 0x40, TotalPackets_Hi, TotalPackets_Lo, 0x00]
+    const fileHeader = await sendAndReceiveExact(activePort, selectCmd, 8, 2000);
+
+    if (fileHeader[1] === 0xFF) {
+      throw new Error(`МК сообщил об ошибке при открытии слота #${slotIndex}`);
+    }
+    if (fileHeader[1] !== 0xCC) {
+      throw new Error(`Ожидался заголовок файла 0xCC, но получено 0x${fileHeader[1].toString(16).toUpperCase()}`);
+    }
+
+    const fileSize = fileHeader.readUInt16BE(2);
+    const frameSize = fileHeader.readUInt8(4); // Ожидаем 0x40 (64 байта)
+    const totalPackets = fileHeader.readUInt16BE(5);
+    const payloadSize = frameSize - 4; // 60 байт полезных данных на пакет
+
+    if (frameSize < 5 || totalPackets === 0) {
+      throw new Error(`Некорректные параметры файла от МК: size=${fileSize}, frame=${frameSize}, packets=${totalPackets}`);
+    }
+
+    // 3. Подтверждаем приём 8-байтового заголовка: шлём [0xAA, 0x00, 0x06]
+    const okAck = Buffer.from([0xAA, 0x00, 0x06]);
+    const receivedChunks = [];
+
+    for (let expectedIdx = 0; expectedIdx < totalPackets; expectedIdx++) {
+      // Отправляем ACK (на первой итерации — подтверждение заголовка, далее — подтверждение предыдущего пакета)
+      const frame = await sendAndReceiveExact(activePort, okAck, frameSize, 2000);
+
+      const rxIdx = frame.readUInt16BE(1);
+      if (rxIdx !== expectedIdx) {
+        throw new Error(`Нарушена нумерация пакетов: ожидался #${expectedIdx}, пришёл #${rxIdx}`);
+      }
+
+      // Извлекаем 60 байт полезных данных (байты 3 .. 3 + payloadSize)
+      receivedChunks.push(frame.subarray(3, 3 + payloadSize));
+
+      const percent = Math.round(((expectedIdx + 1) / totalPackets) * 100);
+      if (mainWindow && !mainWindow.isDestroyed()) {
+        mainWindow.webContents.send('transfer-progress', percent);
+      }
+    }
+
+    // Отправляем финальный ACK за последний принятый пакет, чтобы МК завершил транзакцию
+    await new Promise((resolve, reject) => {
+      activePort.write(okAck, (err) => (err ? reject(err) : resolve()));
+    });
+
+    // Склеиваем пакеты и обрезаем ровно по fileSize
+    const fullBinary = Buffer.concat(receivedChunks).subarray(0, fileSize);
+
+    // 4. Парсим бинарный файл в структуру { vehicle, pids } для UI
+    const parsedSettings = parseBinaryPayload(fullBinary);
+
+    return {
+      success: true,
+      settings: parsedSettings,
+      byteLength: fullBinary.length
+    };
+  } catch (err) {
+    return { success: false, error: err.message };
+  }
+});
+
+// Десериализация принятого от МК бинарного файла обратно в объект настроек
+function parseBinaryPayload(buf) {
+  if (buf.length < 11) {
+    throw new Error(`Файл слишком короткий (${buf.length} байт), невозможно прочитать заголовок`);
+  }
+
+  const makeCode = buf.readUInt8(0);
+  const model = buf.subarray(1, 9).toString('ascii').trim();
+  const serviceId = buf.readUInt8(9);
+  const pidCount = buf.readUInt8(10);
+
+  if (serviceId !== 0x01) {
+    throw new Error(`Неподдерживаемый номер сервиса в файле: 0x${serviceId.toString(16).toUpperCase()} (ожидался 0x01)`);
+  }
+
+  const pids = {};
+  let offset = 11;
+
+  for (let i = 0; i < pidCount; i++) {
+    if (offset + 3 > buf.length) {
+      throw new Error(`Неожиданный конец файла при чтении PID #${i + 1}`);
+    }
+
+    const pidNum = buf.readUInt16BE(offset);
+    const dataLen = buf.readUInt8(offset + 2);
+    offset += 3;
+
+    if (offset + dataLen > buf.length) {
+      throw new Error(`Недостаточно данных для PID 0x${pidNum.toString(16).toUpperCase()}`);
+    }
+
+    // Читаем числовое значение (1..6 байт Big-Endian)
+    const val = dataLen <= 6 ? buf.readUIntBE(offset, dataLen) : 0;
+    offset += dataLen;
+
+    const pidHex = '0x' + pidNum.toString(16).toUpperCase().padStart(2, '0');
+    pids[`pid = ${pidHex}`] = val;
+  }
+
+  return {
+    vehicle: { makeCode, model },
+    pids
+  };
+}
