@@ -3,7 +3,7 @@ const path = require('path');
 const fs = require('fs/promises');
 const { SerialPort } = require('serialport');
 const { SERVICE_01_PIDS } = require('./pids');
-const { VEHICLE_CATALOG, encodeModelAscii8 } = require('./vehicles');
+const { encodeModelAscii8 } = require('./vehicles');
 
 let mainWindow;
 let activePort = null; // Текущее активное соединение с МК
@@ -214,6 +214,44 @@ ipcMain.handle('load-json', async () => {
   }
 });
 
+// Сохранение собранного бинарника в .bin файл на диск
+ipcMain.handle('save-bin', async (_event, settings) => {
+  try {
+    const binBuffer = buildBinaryPayload(settings);
+    const win = BrowserWindow.getFocusedWindow() || mainWindow;
+    const defaultModel = (settings.vehicle?.model || 'ecu').trim().toLowerCase();
+
+    const { filePath, canceled } = await dialog.showSaveDialog(win, {
+      title: 'Сохранить бинарный файл конфигурации (.bin)',
+      defaultPath: `${defaultModel}_s01.bin`,
+      filters: [{ name: 'Binary Files', extensions: ['bin'] }]
+    });
+
+    if (canceled || !filePath) {
+      return { success: false, canceled: true };
+    }
+
+    await fs.writeFile(filePath, binBuffer);
+    return { success: true, filePath, byteLength: binBuffer.length };
+  } catch (err) {
+    return { success: false, error: err.message };
+  }
+});
+
+// Предпросмотр бинарного буфера для HEX-инспектора в UI
+ipcMain.handle('preview-bin', async (_event, settings) => {
+  try {
+    const binBuffer = buildBinaryPayload(settings);
+    return {
+      success: true,
+      bytes: Array.from(binBuffer),
+      totalLength: binBuffer.length
+    };
+  } catch (err) {
+    return { success: false, error: err.message };
+  }
+});
+
 // 5. Бинарная сериализация и отправка по протоколу с 8-байтовым заголовком и 64-байтовыми пакетами
 ipcMain.handle('send-binary', async (_event, settings) => {
   if (!activePort || !activePort.isOpen) {
@@ -235,28 +273,50 @@ ipcMain.handle('send-binary', async (_event, settings) => {
   }
 });
 
-// Динамическая сериализация активных PID
+// Сериализация конфигурации в бинарный буфер для микроконтроллера:
+// [0]      : Код марки (1 байт)
+// [1..8]   : Модель автомобиля в ASCII (8 байт, дополнена пробелами 0x20)
+// [9]      : Номер сервиса (1 байт, 0x01)
+// [10]     : Количество PID в файле (1 байт)
+// [11...]  : Записи PID: [PID (2 байта BE), Длина (1 байт), Значение (N байт BE)]
 function buildBinaryPayload(settings) {
-  const activeItems = SERVICE_01_PIDS.filter((item) => settings[item.key] !== undefined);
+  const pidSource = settings.pids ? settings.pids : settings;
+  const activeItems = SERVICE_01_PIDS.filter((item) => pidSource[item.key] !== undefined);
+
+  if (activeItems.length > 255) {
+    throw new Error('Количество PID в одном сервисе не может превышать 255');
+  }
+
   const chunks = [];
 
-  const header = Buffer.alloc(5);
-  header.writeUInt32LE(0xDEADBEEF, 0);
-  header.writeUInt8(activeItems.length, 4);
+  // 1. Заголовок файла (11 байт)
+  const header = Buffer.alloc(11);
+  const makeCode = settings.vehicle ? Number(settings.vehicle.makeCode) : 0xFF;
+  const modelAscii = encodeModelAscii8(settings.vehicle ? settings.vehicle.model : 'Generic');
+
+  header.writeUInt8(makeCode & 0xFF, 0);        // Байт 0: Код марки
+  header.write(modelAscii, 1, 8, 'ascii');      // Байты 1..8: Модель (8 байт ASCII с пробелами)
+  header.writeUInt8(0x01, 9);                   // Байт 9: Номер сервиса (0x01)
+  header.writeUInt8(activeItems.length, 10);    // Байт 10: Число PID (1 байт)
   chunks.push(header);
 
+  // 2. Записи активных PID по возрастанию
   for (const item of activeItems) {
-    const val = Number(settings[item.key]) >>> 0;
-    const entry = Buffer.alloc(2 + item.bytes);
-    entry.writeUInt8(item.pid, 0);
-    entry.writeUInt8(item.bytes, 1);
+    const rawVal = pidSource[item.key];
+    const dataLen = item.bytes;
 
-    if (item.bytes === 4) {
-      entry.writeUInt32BE(val, 2);
-    } else if (item.bytes === 2) {
-      entry.writeUInt16BE(val & 0xFFFF, 2);
+    // 2 байта под номер PID + 1 байт под длину + dataLen байт под значение
+    const entry = Buffer.alloc(3 + dataLen);
+    entry.writeUInt16BE(item.pid & 0xFFFF, 0);  // Байты 0..1: Номер PID (uint16 BE)
+    entry.writeUInt8(dataLen & 0xFF, 2);        // Байт 2: Длина данных в байтах (uint8)
+
+    if (Buffer.isBuffer(rawVal)) {
+      // Задел на будущее: если значение передано как массив байт (7, 11, 13, 41 байт и т.д.)
+      rawVal.copy(entry, 3, 0, dataLen);
     } else {
-      entry.writeUInt8(val & 0xFF, 2);
+      // Числовые значения (1, 2, 3 или 4 байта в Big-Endian)
+      const numVal = Number(rawVal) >>> 0;
+      entry.writeUIntBE(numVal, 3, dataLen);
     }
 
     chunks.push(entry);
@@ -264,6 +324,7 @@ function buildBinaryPayload(settings) {
 
   return Buffer.concat(chunks);
 }
+
 
 // Передача файла по вашему протоколу:
 // 1. Стартовый пакет (8 байт): [0xAA, 0xCC, FileSize_Hi, FileSize_Lo, 0x40, TotalPackets_Hi, TotalPackets_Lo, 0x00]

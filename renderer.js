@@ -18,6 +18,14 @@ const progressFill = document.getElementById('progressFill');
 const pidCounter = document.getElementById('pidCounter');
 const statusDiv = document.getElementById('status');
 const pidGrid = document.getElementById('pidGrid');
+const previewBinBtn = document.getElementById('previewBinBtn');
+const saveBinBtn = document.getElementById('saveBinBtn');
+const hexModal = document.getElementById('hexModal');
+const hexModalTitle = document.getElementById('hexModalTitle');
+const hexModalBody = document.getElementById('hexModalBody');
+const closeHexModalBtn = document.getElementById('closeHexModalBtn');
+const copyHexBtn = document.getElementById('copyHexBtn');
+const okHexModalBtn = document.getElementById('okHexModalBtn');
 
 const ALL_PIDS = window.SERVICE_01_PIDS;
 const VEHICLES = window.VEHICLE_CATALOG;
@@ -370,6 +378,8 @@ function applySettings(loadedData) {
 function setTransferButtonsDisabled(state) {
   loadJsonBtn.disabled = state;
   saveJsonBtn.disabled = state;
+  previewBinBtn.disabled = state;
+  saveBinBtn.disabled = state;
   sendBtn.disabled = state || !isConnected;
   connectBtn.disabled = state;
 }
@@ -464,6 +474,100 @@ sendBtn.addEventListener('click', async () => {
   } finally {
     setTransferButtonsDisabled(false);
   }
+});
+
+// Сохранить BIN на диск
+saveBinBtn.addEventListener('click', async () => {
+  try {
+    const settings = validateAndCollectSettings();
+
+    setTransferButtonsDisabled(true);
+    setStatus('Сборка бинарного файла...');
+
+    const result = await window.api.saveBin(settings);
+
+    if (result.success) {
+      setStatus(`BIN успешно сохранен (${result.byteLength} байт): ${result.filePath}`, 'success');
+    } else if (result.canceled) {
+      setStatus('Сохранение BIN отменено');
+    } else {
+      setStatus(`Ошибка сохранения BIN: ${result.error}`, 'error');
+    }
+  } catch (err) {
+    setStatus(err.message, 'error');
+  } finally {
+    setTransferButtonsDisabled(false);
+  }
+});
+
+// Форматирование массива байт в HEX-строку
+function toHexLine(bytesArr) {
+  return bytesArr.map((b) => b.toString(16).toUpperCase().padStart(2, '0')).join(' ');
+}
+
+let lastRawHexDump = '';
+
+// Открыть окно HEX-инспектора
+previewBinBtn.addEventListener('click', async () => {
+  try {
+    const settings = validateAndCollectSettings();
+    const result = await window.api.previewBin(settings);
+
+    if (!result.success) {
+      setStatus(`Ошибка предпросмотра: ${result.error}`, 'error');
+      return;
+    }
+
+    const bytes = result.bytes;
+    lastRawHexDump = toHexLine(bytes);
+    hexModalTitle.textContent = `HEX-структура файла (всего ${result.totalLength} байт)`;
+
+    // Разбираем заголовок (11 байт) и записи PID для наглядности
+    const headerBytes = bytes.slice(0, 11);
+    const pidBytes = bytes.slice(11);
+
+    // Построчный разбор записей PID: [PID_Hi, PID_Lo, Len, ...Data...]
+    const parsedLines = [];
+    let offset = 0;
+    while (offset < pidBytes.length) {
+      const pidVal = (pidBytes[offset] << 8) | pidBytes[offset + 1];
+      const len = pidBytes[offset + 2];
+      const record = pidBytes.slice(offset, offset + 3 + len);
+      const pidHex = '0x' + pidVal.toString(16).toUpperCase().padStart(4, '0');
+      parsedLines.push(`PID ${pidHex} (${len}Б):  ${toHexLine(record)}`);
+      offset += 3 + len;
+    }
+
+    hexModalBody.innerHTML = `
+      <div class="hex-section-title">1. Заголовок файла (11 байт: Марка[1] + Модель[8] + Сервис[1] + Кол-во PID[1])</div>
+      <div class="hex-block">${toHexLine(headerBytes)}</div>
+
+      <div class="hex-section-title">2. Записи PID (${parsedLines.length} шт. — по структуре [PID_Hi, PID_Lo, Len, Value...])</div>
+      <div class="hex-block">${parsedLines.join('<br>')}</div>
+
+      <div class="hex-section-title">3. Полный сплошной дамп</div>
+      <div class="hex-block">${lastRawHexDump}</div>
+    `;
+
+    hexModal.classList.add('open');
+  } catch (err) {
+    setStatus(err.message, 'error');
+  }
+});
+
+copyHexBtn.addEventListener('click', async () => {
+  if (!lastRawHexDump) return;
+  await navigator.clipboard.writeText(lastRawHexDump);
+  copyHexBtn.textContent = '✅ Скопировано!';
+  setTimeout(() => {
+    copyHexBtn.textContent = '📋 Скопировать все байты';
+  }, 1500);
+});
+
+closeHexModalBtn.addEventListener('click', () => hexModal.classList.remove('open'));
+okHexModalBtn.addEventListener('click', () => hexModal.classList.remove('open'));
+hexModal.addEventListener('click', (e) => {
+  if (e.target === hexModal) hexModal.classList.remove('open');
 });
 
 refreshBtn.addEventListener('click', loadPorts);
