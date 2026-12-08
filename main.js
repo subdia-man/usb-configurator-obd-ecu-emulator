@@ -213,7 +213,7 @@ ipcMain.handle('load-json', async () => {
   }
 });
 
-// 5. Бинарная сериализация и отправка по уже открытому USB-соединению
+// 5. Бинарная сериализация и отправка по протоколу с 8-байтовым заголовком и 64-байтовыми пакетами
 ipcMain.handle('send-binary', async (_event, settings) => {
   if (!activePort || !activePort.isOpen) {
     return { success: false, error: 'Сначала нажмите «Подключиться» для установки связи с МК' };
@@ -222,8 +222,10 @@ ipcMain.handle('send-binary', async (_event, settings) => {
   try {
     const binBuffer = buildBinaryPayload(settings);
 
-    await sendInChunksWithAck(activePort, binBuffer, (percent) => {
-      mainWindow.webContents.send('transfer-progress', percent);
+    await sendFileByProtocol(activePort, binBuffer, (percent) => {
+      if (mainWindow && !mainWindow.isDestroyed()) {
+        mainWindow.webContents.send('transfer-progress', percent);
+      }
     });
 
     return { success: true };
@@ -262,62 +264,65 @@ function buildBinaryPayload(settings) {
   return Buffer.concat(chunks);
 }
 
-// Пакетная отправка по активному порту
-function sendInChunksWithAck(port, fullBuffer, onProgress) {
-  return new Promise(async (resolve, reject) => {
-    const CHUNK_SIZE = 64;
-    const ACK_BYTE = 0x06;
-    const totalChunks = Math.ceil(fullBuffer.length / CHUNK_SIZE);
+// Передача файла по вашему протоколу:
+// 1. Стартовый пакет (8 байт): [0xAA, 0xCC, FileSize_Hi, FileSize_Lo, 0x40, TotalPackets_Hi, TotalPackets_Lo, 0x00]
+// 2. Ожидание ответа [0xAA, 0x00, 0x06]
+// 3. Цикл передачи пакетов (по 64 байта): [0xAA, PacketIdx_Hi, PacketIdx_Lo, ...60 байт данных..., 0x00]
+// 4. Ожидание ответа [0xAA, 0x00, 0x06] после каждого пакета
+async function sendFileByProtocol(port, fileBuffer, onProgress) {
+  const FRAME_SIZE = 64;     // 0x40 — полный размер кадра данных
+  const PAYLOAD_SIZE = 60;   // Полезных байт файла в одном пакете (64 - 1 старт - 2 номер - 1 резерв)
+  const fileSize = fileBuffer.length;
 
-    try {
-      for (let i = 0; i < totalChunks; i++) {
-        const start = i * CHUNK_SIZE;
-        const chunkData = fullBuffer.subarray(start, start + CHUNK_SIZE);
+  if (fileSize > 0xFFFF) {
+    throw new Error(`Размер файла (${fileSize} байт) превышает максимум 65535 байт (uint16)`);
+  }
 
-        const frame = Buffer.alloc(chunkData.length + 4);
-        frame[0] = 0xAA;
-        frame[1] = i & 0xFF;
-        frame[2] = chunkData.length;
-        chunkData.copy(frame, 3);
+  // Минимум 1 пакет, даже если буфер пустой
+  const totalPackets = Math.max(1, Math.ceil(fileSize / PAYLOAD_SIZE));
 
-        let crc = 0;
-        for (let j = 0; j < frame.length - 1; j++) crc ^= frame[j];
-        frame[frame.length - 1] = crc;
+  // 1. Формируем 8-байтовый стартовый пакет
+  const startPacket = Buffer.alloc(8, 0x00);
+  startPacket.writeUInt8(0xAA, 0);               // Байт 0: 0xAA
+  startPacket.writeUInt8(0xCC, 1);               // Байт 1: 0xCC (старт передачи)
+  startPacket.writeUInt16BE(fileSize, 2);        // Байты 2..3: объём файла (uint16 BE)
+  startPacket.writeUInt8(FRAME_SIZE, 4);         // Байт 4: размер пакета 0x40 (64 байта)
+  startPacket.writeUInt16BE(totalPackets, 5);    // Байты 5..6: количество пакетов (uint16 BE)
+  startPacket.writeUInt8(0x00, 7);               // Байт 7: резерв 0x00
 
-        await sendFrameAndWaitAck(port, frame, ACK_BYTE, 1000);
+  // Отправляем заголовок и ждём [0xAA, 0x00, 0x06]
+  const startAck = await sendCommandAndWaitResponse(port, startPacket, 1500);
+  if (startAck[1] === 0xFF) {
+    throw new Error('Микроконтроллер отклонил старт передачи файла (получен статус Fail: 0xAA, 0xFF, 0x06)');
+  }
+  if (startAck[1] !== 0x00) {
+    throw new Error(`Неизвестный ответ МК на старт передачи: 0x${startAck[1].toString(16).toUpperCase()}`);
+  }
 
-        const percent = Math.round(((i + 1) / totalChunks) * 100);
-        onProgress(percent);
-      }
-      resolve();
-    } catch (transferErr) {
-      reject(transferErr);
+  // 2. Передаём пакеты данных от 0 до totalPackets - 1
+  for (let packetIndex = 0; packetIndex < totalPackets; packetIndex++) {
+    const dataFrame = Buffer.alloc(FRAME_SIZE, 0x00); // Автоматически заполняет хвост и байт 63 нулями 0x00
+    dataFrame.writeUInt8(0xAA, 0);                    // Байт 0: 0xAA
+    dataFrame.writeUInt16BE(packetIndex, 1);          // Байты 1..2: номер пакета (uint16 BE)
+
+    // Копируем до 60 байт данных файла со смещением 3
+    const startOffset = packetIndex * PAYLOAD_SIZE;
+    const chunk = fileBuffer.subarray(startOffset, startOffset + PAYLOAD_SIZE);
+    chunk.copy(dataFrame, 3);
+    // Байт 63 уже равен 0x00 (резервный байт)
+
+    // Отправляем пакет и ждём [0xAA, 0x00, 0x06]
+    const packetAck = await sendCommandAndWaitResponse(port, dataFrame, 1500);
+    if (packetAck[1] === 0xFF) {
+      throw new Error(`МК сообщил об ошибке при приёме пакета #${packetIndex} (0xAA, 0xFF, 0x06)`);
     }
-  });
+    if (packetAck[1] !== 0x00) {
+      throw new Error(`Неизвестный ответ МК на пакет #${packetIndex}: 0x${packetAck[1].toString(16).toUpperCase()}`);
+    }
+
+    // Обновляем прогресс-бар
+    const percent = Math.round(((packetIndex + 1) / totalPackets) * 100);
+    onProgress(percent);
+  }
 }
 
-function sendFrameAndWaitAck(port, frame, ackByte, timeoutMs) {
-  return new Promise((resolve, reject) => {
-    const timer = setTimeout(() => {
-      port.removeListener('data', onData);
-      reject(new Error('Таймаут ожидания ответа (ACK) от устройства'));
-    }, timeoutMs);
-
-    const onData = (data) => {
-      if (data.includes(ackByte)) {
-        clearTimeout(timer);
-        port.removeListener('data', onData);
-        resolve();
-      }
-    };
-
-    port.on('data', onData);
-    port.write(frame, (err) => {
-      if (err) {
-        clearTimeout(timer);
-        port.removeListener('data', onData);
-        reject(err);
-      }
-    });
-  });
-}
