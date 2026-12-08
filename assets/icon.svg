@@ -1,0 +1,54 @@
+<svg xmlns="http://w3.org" viewBox="0 0 512 512" width="512" height="512">
+  <defs>
+    <linearGradient id="neonGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#00f5d4" />
+      <stop offset="55%" stop-color="#00bbf9" />
+      <stop offset="100%" stop-color="#3b82f6" />
+    </linearGradient>
+
+    <filter id="neonGlow" x="-25%" y="-25%" width="150%" height="150%">
+      <feGaussianBlur stdDeviation="10" result="blur1" />
+      <feGaussianBlur stdDeviation="3" result="blur2" />
+      <feMerge>
+        <feMergeNode in="blur1" />
+        <feMergeNode in="blur2" />
+        <feMergeNode in="SourceGraphic" />
+      </feMerge>
+    </filter>
+  </defs>
+
+  <!-- Крупная трапеция диагностического разъёма OBD-II во всю ширину -->
+  <polygon points="32,56 480,56 436,244 76,244"
+           fill="#0f172a"
+           stroke="url(#neonGrad)"
+           stroke-width="22"
+           stroke-linejoin="round"
+           filter="url(#neonGlow)" />
+
+  <!-- Крупные контакты внутри разъёма OBD-II -->
+  <g fill="#00f5d4" filter="url(#neonGlow)">
+    <!-- Верхний ряд (6 пинов) -->
+    <circle cx="116" cy="118" r="15" />
+    <circle cx="172" cy="118" r="15" />
+    <circle cx="228" cy="118" r="15" />
+    <circle cx="284" cy="118" r="15" />
+    <circle cx="340" cy="118" r="15" />
+    <circle cx="396" cy="118" r="15" />
+
+    <!-- Нижний ряд (5 пинов) -->
+    <circle cx="144" cy="182" r="15" />
+    <circle cx="200" cy="182" r="15" />
+    <circle cx="256" cy="182" r="15" />
+    <circle cx="312" cy="182" r="15" />
+    <circle cx="368" cy="182" r="15" />
+  </g>
+
+  <!-- Жирный неоновый импульс CAN/Telemetry в нижней половине -->
+  <path d="M 28,392 L 136,392 L 176,304 L 228,472 L 284,284 L 334,432 L 372,392 L 484,392"
+        fill="none"
+        stroke="#00f5d4"
+        stroke-width="26"
+        stroke-linecap="round"
+        stroke-linejoin="round"
+        filter="url(#neonGlow)" />
+</svg>
