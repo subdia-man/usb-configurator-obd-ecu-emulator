@@ -370,6 +370,66 @@
     }
     .error-text { color: var(--accent-red) !important; }
     .success-text { color: var(--accent-green) !important; }
+        /* Модальное окно HEX-инспектора */
+    .modal-backdrop {
+      position: fixed;
+      inset: 0;
+      background: rgba(0, 0, 0, 0.65);
+      display: none;
+      align-items: center;
+      justify-content: center;
+      z-index: 100;
+    }
+    .modal-backdrop.open { display: flex; }
+    .modal-box {
+      background: var(--bg-panel);
+      border: 1px solid var(--border-color);
+      border-radius: 12px;
+      width: 680px;
+      max-width: 92vw;
+      max-height: 82vh;
+      display: flex;
+      flex-direction: column;
+      box-shadow: 0 12px 32px rgba(0, 0, 0, 0.5);
+    }
+    .modal-header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      padding: 14px 18px;
+      border-bottom: 1px solid var(--border-color);
+    }
+    .modal-header h3 { margin: 0; font-size: 16px; }
+    .modal-body {
+      padding: 16px 18px;
+      overflow-y: auto;
+      font-family: monospace;
+      font-size: 13px;
+      line-height: 1.6;
+    }
+    .hex-section-title {
+      color: var(--text-muted);
+      font-size: 11.5px;
+      text-transform: uppercase;
+      margin-bottom: 4px;
+      margin-top: 10px;
+    }
+    .hex-section-title:first-child { margin-top: 0; }
+    .hex-block {
+      background: var(--bg-input);
+      border: 1px solid var(--border-color);
+      border-radius: 6px;
+      padding: 10px 12px;
+      color: var(--accent-cyan);
+      word-break: break-all;
+    }
+    .modal-footer {
+      display: flex;
+      justify-content: flex-end;
+      gap: 10px;
+      padding: 12px 18px;
+      border-top: 1px solid var(--border-color);
+    }
   </style>
 </head>
 <body>
@@ -446,8 +506,11 @@
       <div class="actions">
         <button id="loadJsonBtn" type="button">📂 Загрузить JSON</button>
         <button id="saveJsonBtn" type="button">💾 Сохранить JSON</button>
+        <button id="previewBinBtn" type="button">🔍 Показать HEX</button>
+        <button id="saveBinBtn" type="button">📦 Сохранить BIN</button>
         <button id="sendBtn" type="button" disabled>⚡ Отправить BIN в ЭБУ</button>
       </div>
+
       <div id="pidCounter" class="pid-counter">Активно PID: 12</div>
     </div>
 
@@ -455,6 +518,21 @@
       <div id="progressFill" class="progress-fill"></div>
     </div>
     <div id="status">Не подключено. Выберите порт и нажмите «Подключиться»</div>
+  </div>
+  
+    <!-- Модальное окно HEX-дампа -->
+  <div id="hexModal" class="modal-backdrop">
+    <div class="modal-box">
+      <div class="modal-header">
+        <h3 id="hexModalTitle">HEX-структура бинарного файла</h3>
+        <button id="closeHexModalBtn" type="button">✕</button>
+      </div>
+      <div id="hexModalBody" class="modal-body"></div>
+      <div class="modal-footer">
+        <button id="copyHexBtn" type="button">📋 Скопировать все байты</button>
+        <button id="okHexModalBtn" type="button">Закрыть</button>
+      </div>
+    </div>
   </div>
 
   <script src="pids.js"></script>
