@@ -311,7 +311,7 @@ async function loadPorts() {
       portSelect.appendChild(opt);
     });
   } catch (err) {
-    setStatus('Ошибка поиска портов:' `${err.message}`, 'error');
+    setStatus(`Ошибка поиска портов: ${err.message}`, 'error');
   }
   }
 window.api.onProgress((percent) => {
@@ -326,7 +326,7 @@ const result = await window.api.loadJson();
 if (result.success) {
 applySettings(result.settings);
 validateAndCollectSettings();
-setStatus('Настройки загружены из:' `${result.filePath}`);
+setStatus(`Настройки загружены из: ${result.filePath}`);
 } else if (result.canceled) {
 setStatus('Загрузка отменена');
 } else {
@@ -345,11 +345,11 @@ setTransferButtonsDisabled(true);
 setStatus('Выбор файла для сохранения...');
 const result = await window.api.saveJson(settings);
 if (result.success) {
-setStatus('JSON успешно сохранен:' `${result.filePath}`);
+setStatus(`JSON успешно сохранен: ${result.filePath}`);
 } else if (result.canceled) {
 setStatus('Сохранение отменено');
 } else {
-setStatus('Ошибка сохранения:' `${result.error}`, 'error');
+setStatus(`Ошибка сохранения: ${result.error}`, 'error');
 }
 } catch (err) {
 setStatus(err.message, 'error');
@@ -371,7 +371,7 @@ const result = await window.api.sendBinary(settings);
 if (result.success) {
 setStatus('Бинарный пакет успешно передан в устройство!', 'success');
 } else {
-setStatus('Ошибка передачи:' `${result.error}`, 'error');
+setStatus(`Ошибка передачи: ${result.error}`, 'error');
 }
 } catch (err) {
 setStatus(err.message, 'error');
