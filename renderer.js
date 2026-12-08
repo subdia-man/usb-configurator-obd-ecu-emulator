@@ -1,162 +1,167 @@
 const portSelect = document.getElementById('portSelect');
 const baudSelect = document.getElementById('baudSelect');
 const refreshBtn = document.getElementById('refreshBtn');
+const connectBtn = document.getElementById('connectBtn');
+const connIndicator = document.getElementById('connIndicator');
+const connIndicatorText = document.getElementById('connIndicatorText');
+const themeToggleBtn = document.getElementById('themeToggleBtn');
+const addPidSelect = document.getElementById('addPidSelect');
+const addPidBtn = document.getElementById('addPidBtn');
+const resetPidsBtn = document.getElementById('resetPidsBtn');
 const loadJsonBtn = document.getElementById('loadJsonBtn');
 const saveJsonBtn = document.getElementById('saveJsonBtn');
 const sendBtn = document.getElementById('sendBtn');
-const progressBar = document.getElementById('progressBar');
+const progressFill = document.getElementById('progressFill');
+const pidCounter = document.getElementById('pidCounter');
 const statusDiv = document.getElementById('status');
 const pidGrid = document.getElementById('pidGrid');
 
-// Список всех PID из Service 01, отсортированный по возрастанию pid
-const PID_CONFIG = [
-  {
-    pid: 0x03,
-    key: 'pid = 0x03',
-    name: 'Fuel system status',
-    bits: 16,
-    min: 0,
-    max: 65535,
-    defaultValue: 512,
-    formulaHint: 'Битовая маска (A: Sys1, B: Sys2)',
-    formatPhysical: (raw) => `A:0x${((raw >> 8) & 0xFF).toString(16).toUpperCase().padStart(2, '0')} B:0x${(raw & 0xFF).toString(16).toUpperCase().padStart(2, '0')}`
-  },
-  {
-    pid: 0x04,
-    key: 'pid = 0x04',
-    name: 'Calculated engine load',
-    bits: 8,
-    min: 0,
-    max: 255,
-    defaultValue: 64,
-    formulaHint: 'A / 2.55 %',
-    formatPhysical: (raw) => `${((raw * 100) / 255).toFixed(1)} %`
-  },
-  {
-    pid: 0x05,
-    key: 'pid = 0x05',
-    name: 'Engine Coolant Temperature',
-    bits: 8,
-    min: 0,
-    max: 255,
-    defaultValue: 130,
-    formulaHint: 'A - 40 °C',
-    formatPhysical: (raw) => `${raw - 40} °C`
-  },
-  {
-    pid: 0x0A,
-    key: 'pid = 0x0A',
-    name: 'Fuel pressure',
-    bits: 8,
-    min: 0,
-    max: 255,
-    defaultValue: 120,
-    formulaHint: '3 · A кПа',
-    formatPhysical: (raw) => `${raw * 3} кПа`
-  },
-  {
-    pid: 0x0C,
-    key: 'pid = 0x0C',
-    name: 'Engine Speed RPM',
-    bits: 16,
-    min: 0,
-    max: 65535,
-    defaultValue: 3400,
-    formulaHint: '(256·A + B) / 4 об/мин',
-    formatPhysical: (raw) => `${(raw / 4).toFixed(2)} об/мин`
-  },
-  {
-    pid: 0x0D,
-    key: 'pid = 0x0D',
-    name: 'Vehicle speed',
-    bits: 8,
-    min: 0,
-    max: 255,
-    defaultValue: 60,
-    formulaHint: 'A км/ч',
-    formatPhysical: (raw) => `${raw} км/ч`
-  },
-  {
-    pid: 0x0E,
-    key: 'pid = 0x0E',
-    name: 'Timing advance',
-    bits: 8,
-    min: 0,
-    max: 255,
-    defaultValue: 148,
-    formulaHint: 'A / 2 - 64 °',
-    formatPhysical: (raw) => `${(raw / 2 - 64).toFixed(1)} °`
-  },
-  {
-    pid: 0x0F,
-    key: 'pid = 0x0F',
-    name: 'Intake air temperature',
-    bits: 8,
-    min: 0,
-    max: 255,
-    defaultValue: 65,
-    formulaHint: 'A - 40 °C',
-    formatPhysical: (raw) => `${raw - 40} °C`
-  },
-  {
-    pid: 0x10,
-    key: 'pid = 0x10',
-    name: 'Mass air flow sensor (MAF)',
-    bits: 16,
-    min: 0,
-    max: 65535,
-    defaultValue: 450,
-    formulaHint: '(256·A + B) / 100 г/с',
-    formatPhysical: (raw) => `${(raw / 100).toFixed(2)} г/с`
-  },
-  {
-    pid: 0x11,
-    key: 'pid = 0x11',
-    name: 'Throttle position',
-    bits: 8,
-    min: 0,
-    max: 255,
-    defaultValue: 38,
-    formulaHint: 'A · 100 / 255 %',
-    formatPhysical: (raw) => `${((raw * 100) / 255).toFixed(1)} %`
-  },
-  {
-    pid: 0x1E,
-    key: 'pid = 0x1E',
-    name: 'Auxiliary input status',
-    bits: 8,
-    min: 0,
-    max: 255,
-    defaultValue: 0,
-    formulaHint: 'Бит 0: PTO status (0/1)',
-    formatPhysical: (raw) => `PTO: ${raw & 0x01 ? 'ON' : 'OFF'}`
-  },
-  {
-    pid: 0x1F,
-    key: 'pid = 0x1F',
-    name: 'Run time since engine start',
-    bits: 8,
-    min: 0,
-    max: 255,
-    defaultValue: 120,
-    formulaHint: 'A сек (8 бит)',
-    formatPhysical: (raw) => `${raw} сек`
+const ALL_PIDS = window.SERVICE_01_PIDS;
+const activeValues = new Map();
+let isConnected = false;
+
+// Переключение светлой и тёмной темы
+themeToggleBtn.addEventListener('click', () => {
+  const htmlEl = document.documentElement;
+  const isDark = htmlEl.getAttribute('data-theme') === 'dark';
+  if (isDark) {
+    htmlEl.setAttribute('data-theme', 'light');
+    themeToggleBtn.textContent = '🌙 Тёмная';
+  } else {
+    htmlEl.setAttribute('data-theme', 'dark');
+    themeToggleBtn.textContent = '☀️ Светлая';
   }
-].sort((a, b) => a.pid - b.pid);
+});
 
-function setStatus(text, isError = false) {
+// Инициализация стартового набора из 12 базовых PID
+function initDefaultPids() {
+  activeValues.clear();
+  ALL_PIDS.filter((item) => item.defaultVisible).forEach((item) => {
+    activeValues.set(item.pid, item.defaultValue);
+  });
+}
+
+initDefaultPids();
+
+function setStatus(text, type = 'normal') {
   statusDiv.textContent = text;
-  statusDiv.className = isError ? 'error-text' : '';
+  statusDiv.className = type === 'error' ? 'error-text' : type === 'success' ? 'success-text' : '';
 }
 
-function getPidHex(pid) {
-  return '0x' + pid.toString(16).toUpperCase().padStart(2, '0');
+function setProgress(percent) {
+  progressFill.style.width = `${percent}%`;
 }
 
-// Обновление бейджа с физической величиной и HEX-значением
+// Синхронизация состояния интерфейса и LED-индикатора с флагом подключения
+function updateConnectionUI(connected) {
+  isConnected = connected;
+
+  if (connected) {
+    connectBtn.textContent = 'Отключиться';
+    connectBtn.classList.add('connected');
+    connIndicator.classList.add('online');
+    connIndicatorText.textContent = `ONLINE (${portSelect.value})`;
+    portSelect.disabled = true;
+    baudSelect.disabled = true;
+    refreshBtn.disabled = true;
+    sendBtn.disabled = false;
+  } else {
+    connectBtn.textContent = 'Подключиться';
+    connectBtn.classList.remove('connected');
+    connIndicator.classList.remove('online');
+    connIndicatorText.textContent = 'OFFLINE';
+    portSelect.disabled = false;
+    baudSelect.disabled = false;
+    refreshBtn.disabled = false;
+    sendBtn.disabled = true;
+  }
+}
+
+window.api.onDisconnected((reason) => {
+  updateConnectionUI(false);
+  setStatus(reason || 'Соединение разорвано', 'error');
+});
+
+connectBtn.addEventListener('click', async () => {
+  if (!isConnected) {
+    if (!portSelect.value) {
+      setStatus('Ошибка: выберите COM-порт!', 'error');
+      return;
+    }
+
+    connectBtn.disabled = true;
+    setStatus('Проверка связи с микроконтроллером (0xAA, 0x00, 0x06)...');
+
+    try {
+      const result = await window.api.connectDevice({
+        portPath: portSelect.value,
+        baudRate: baudSelect.value
+      });
+
+      if (result.success) {
+        updateConnectionUI(true);
+        setStatus(`Связь установлена с ${portSelect.value} (ответ 0xAA, 0x00, 0x06)`, 'success');
+      } else {
+        updateConnectionUI(false);
+        setStatus(result.error, 'error');
+      }
+    } catch (err) {
+      updateConnectionUI(false);
+      setStatus(`Ошибка подключения: ${err.message}`, 'error');
+    } finally {
+      connectBtn.disabled = false;
+    }
+  } else {
+    connectBtn.disabled = true;
+    setStatus('Запрос на разрыв соединения (0xAA, 0xFF, 0x06)...');
+
+    try {
+      const result = await window.api.disconnectDevice();
+
+      if (result.success) {
+        updateConnectionUI(false);
+        setProgress(0);
+        setStatus('Соединение успешно разорвано (подтверждение 0xAA, 0x00, 0x06)');
+      } else {
+        setStatus(result.error, 'error');
+      }
+    } catch (err) {
+      setStatus(`Ошибка отключения: ${err.message}`, 'error');
+    } finally {
+      connectBtn.disabled = false;
+    }
+  }
+});
+
+function updateAddPidDropdown() {
+  addPidSelect.innerHTML = '';
+  const available = ALL_PIDS.filter((item) => !activeValues.has(item.pid));
+
+  if (available.length === 0) {
+    const opt = document.createElement('option');
+    opt.textContent = 'Все доступные PID добавлены';
+    addPidSelect.appendChild(opt);
+    addPidSelect.disabled = true;
+    addPidBtn.disabled = true;
+    return;
+  }
+
+  addPidSelect.disabled = false;
+  addPidBtn.disabled = false;
+
+  available.forEach((item) => {
+    const opt = document.createElement('option');
+    opt.value = item.pid;
+    opt.textContent = `${item.hex} — ${item.name}`;
+    addPidSelect.appendChild(opt);
+  });
+}
+
 function updatePhysicalPreview(item) {
   const inputEl = document.getElementById(`input_${item.pid}`);
   const physEl = document.getElementById(`phys_${item.pid}`);
+  if (!inputEl || !physEl) return;
+
   const rawStr = inputEl.value.trim();
   const num = Number(rawStr);
 
@@ -167,27 +172,35 @@ function updatePhysicalPreview(item) {
   }
 
   physEl.classList.remove('error');
-  const hexPad = item.bits === 16 ? 4 : 2;
+  const hexPad = item.bytes * 2;
   const hexStr = '0x' + num.toString(16).toUpperCase().padStart(hexPad, '0');
-  physEl.textContent = `= ${item.formatPhysical(num)} (${hexStr})`;
+  physEl.textContent = `${item.formatPhysical(num)}  [${hexStr}]`;
 }
 
-// Генерация карточек в DOM при старте приложения
 function renderPidCards() {
   pidGrid.innerHTML = '';
+  const activeItems = ALL_PIDS.filter((item) => activeValues.has(item.pid));
+  pidCounter.textContent = `Активно PID: ${activeItems.length} / ${ALL_PIDS.length}`;
 
-  PID_CONFIG.forEach((item) => {
-    const pidHex = getPidHex(item.pid);
+  activeItems.forEach((item) => {
+    const currentVal = activeValues.get(item.pid);
     const card = document.createElement('div');
     card.className = 'pid-card';
 
     card.innerHTML = `
-      <label for="input_${item.pid}">
-        ${item.name} (pid = ${pidHex})
-        <span class="hint">${item.bits} бит (${item.min} .. ${item.max}) • ${item.formulaHint}</span>
-      </label>
+      <div class="card-header">
+        <div class="card-title-wrap">
+          <div class="card-badges">
+            <span class="pid-hex-tag">${item.hex}</span>
+            <span class="pid-bits-tag">${item.bits} BIT</span>
+            <span class="pid-name">${item.name}</span>
+          </div>
+          <span class="hint">Диапазон: ${item.min}..${item.max} • ${item.formulaHint}</span>
+        </div>
+        <button type="button" class="remove-btn" data-pid="${item.pid}" title="Убрать PID">×</button>
+      </div>
       <div class="input-group">
-        <input type="number" id="input_${item.pid}" min="${item.min}" max="${item.max}" step="1" value="${item.defaultValue}">
+        <input type="number" id="input_${item.pid}" min="${item.min}" max="${item.max}" step="1" value="${currentVal}">
         <span id="phys_${item.pid}" class="phys-badge"></span>
       </div>
     `;
@@ -195,16 +208,49 @@ function renderPidCards() {
     pidGrid.appendChild(card);
 
     const inputEl = document.getElementById(`input_${item.pid}`);
-    inputEl.addEventListener('input', () => updatePhysicalPreview(item));
+    inputEl.addEventListener('input', () => {
+      activeValues.set(item.pid, inputEl.value);
+      updatePhysicalPreview(item);
+    });
+
+    card.querySelector('.remove-btn').addEventListener('click', () => {
+      if (activeValues.size <= 1) {
+        setStatus('Нельзя удалить последний оставшийся PID!', 'error');
+        return;
+      }
+      activeValues.delete(item.pid);
+      renderPidCards();
+      updateAddPidDropdown();
+      setStatus(`Параметр ${item.hex} (${item.name}) убран из списка`);
+    });
+
     updatePhysicalPreview(item);
   });
+
+  updateAddPidDropdown();
 }
 
-// Валидация и сбор объекта в формате { "pid = 0x03": val, ... }
+addPidBtn.addEventListener('click', () => {
+  const pidNum = Number(addPidSelect.value);
+  const item = ALL_PIDS.find((p) => p.pid === pidNum);
+  if (!item) return;
+
+  activeValues.set(item.pid, item.defaultValue);
+  renderPidCards();
+  setStatus(`Добавлен параметр ${item.hex} — ${item.name}`);
+});
+
+resetPidsBtn.addEventListener('click', () => {
+  initDefaultPids();
+  renderPidCards();
+  setStatus('Восстановлен базовый набор параметров Service 01 (12 PID)');
+});
+
 function validateAndCollectSettings() {
   const settings = {};
+  const activeItems = ALL_PIDS.filter((item) => activeValues.has(item.pid));
 
-  for (const item of PID_CONFIG) {
+  for (const item of activeItems) {
     const inputEl = document.getElementById(`input_${item.pid}`);
     inputEl.classList.remove('invalid');
 
@@ -219,7 +265,7 @@ function validateAndCollectSettings() {
     ) {
       inputEl.classList.add('invalid');
       throw new Error(
-        `Ошибка в поле "${item.name} (${getPidHex(item.pid)})": введите целое число от ${item.min} до ${item.max}`
+        `Ошибка в поле "${item.name} (${item.hex})": введите целое число от ${item.min} до ${item.max}`
       );
     }
 
@@ -229,23 +275,29 @@ function validateAndCollectSettings() {
   return settings;
 }
 
-// Заполнение полей при загрузке JSON
 function applySettings(settings) {
-  for (const item of PID_CONFIG) {
-    const inputEl = document.getElementById(`input_${item.pid}`);
-    inputEl.classList.remove('invalid');
+  const newMap = new Map();
 
+  for (const item of ALL_PIDS) {
     if (settings[item.key] !== undefined) {
-      inputEl.value = settings[item.key];
-      updatePhysicalPreview(item);
+      newMap.set(item.pid, settings[item.key]);
     }
   }
+
+  if (newMap.size === 0) {
+    throw new Error('В выбранном JSON-файле не найдено ни одного известного PID из Service 01');
+  }
+
+  activeValues.clear();
+  newMap.forEach((val, pid) => activeValues.set(pid, val));
+  renderPidCards();
 }
 
-function setButtonsDisabled(state) {
+function setTransferButtonsDisabled(state) {
   loadJsonBtn.disabled = state;
   saveJsonBtn.disabled = state;
-  sendBtn.disabled = state;
+  sendBtn.disabled = state || !isConnected;
+  connectBtn.disabled = state;
 }
 
 async function loadPorts() {
@@ -259,94 +311,74 @@ async function loadPorts() {
       portSelect.appendChild(opt);
     });
   } catch (err) {
-    setStatus(`Ошибка поиска портов: ${err.message}`, true);
+    setStatus('Ошибка поиска портов:' `${err.message}`, 'error');
   }
-}
-
+  }
 window.api.onProgress((percent) => {
-  progressBar.value = percent;
-  setStatus(`Передача бинарных данных: ${percent}%`);
+setProgress(percent);
+setStatus('Передача бинарных данных:' `${percent}%`);
 });
-
-// Кнопка 1: Загрузить из JSON
 loadJsonBtn.addEventListener('click', async () => {
-  setButtonsDisabled(true);
-  setStatus('Выбор файла конфигурации...');
-
-  try {
-    const result = await window.api.loadJson();
-    if (result.success) {
-      applySettings(result.settings);
-      validateAndCollectSettings();
-      setStatus(`Настройки загружены из: ${result.filePath}`);
-    } else if (result.canceled) {
-      setStatus('Загрузка отменена');
-    } else {
-      setStatus(result.error, true);
-    }
-  } catch (err) {
-    setStatus(err.message, true);
-  } finally {
-    setButtonsDisabled(false);
-  }
+setTransferButtonsDisabled(true);
+setStatus('Выбор файла конфигурации...');
+try {
+const result = await window.api.loadJson();
+if (result.success) {
+applySettings(result.settings);
+validateAndCollectSettings();
+setStatus('Настройки загружены из:' `${result.filePath}`);
+} else if (result.canceled) {
+setStatus('Загрузка отменена');
+} else {
+setStatus(result.error, 'error');
+}
+} catch (err) {
+setStatus(err.message, 'error');
+} finally {
+setTransferButtonsDisabled(false);
+}
 });
-
-// Кнопка 2: Сохранить в JSON
 saveJsonBtn.addEventListener('click', async () => {
-  try {
-    const settings = validateAndCollectSettings();
-
-    setButtonsDisabled(true);
-    setStatus('Выбор файла для сохранения...');
-
-    const result = await window.api.saveJson(settings);
-
-    if (result.success) {
-      setStatus(`JSON успешно сохранен: ${result.filePath}`);
-    } else if (result.canceled) {
-      setStatus('Сохранение отменено');
-    } else {
-      setStatus(`Ошибка сохранения: ${result.error}`, true);
-    }
-  } catch (err) {
-    setStatus(err.message, true);
-  } finally {
-    setButtonsDisabled(false);
-  }
+try {
+const settings = validateAndCollectSettings();
+setTransferButtonsDisabled(true);
+setStatus('Выбор файла для сохранения...');
+const result = await window.api.saveJson(settings);
+if (result.success) {
+setStatus('JSON успешно сохранен:' `${result.filePath}`);
+} else if (result.canceled) {
+setStatus('Сохранение отменено');
+} else {
+setStatus('Ошибка сохранения:' `${result.error}`, 'error');
+}
+} catch (err) {
+setStatus(err.message, 'error');
+} finally {
+setTransferButtonsDisabled(false);
+}
 });
-
-// Кнопка 3: Сериализовать в BIN и отправить по USB
 sendBtn.addEventListener('click', async () => {
-  if (!portSelect.value) {
-    setStatus('Ошибка: выберите COM-порт!', true);
-    return;
-  }
-
-  try {
-    const settings = validateAndCollectSettings();
-
-    setButtonsDisabled(true);
-    progressBar.value = 0;
-    setStatus('Сериализация и отправка по USB...');
-
-    const result = await window.api.sendBinary({
-      portPath: portSelect.value,
-      baudRate: baudSelect.value,
-      settings
-    });
-
-    if (result.success) {
-      setStatus('Бинарный пакет успешно передан в устройство!');
-    } else {
-      setStatus(`Ошибка передачи: ${result.error}`, true);
-    }
-  } catch (err) {
-    setStatus(err.message, true);
-  } finally {
-    setButtonsDisabled(false);
-  }
+if (!isConnected) {
+setStatus('Ошибка: сначала установите связь с МК!', 'error');
+return;
+}
+try {
+const settings = validateAndCollectSettings();
+setTransferButtonsDisabled(true);
+setProgress(0);
+setStatus('Сериализация и отправка по USB...');
+const result = await window.api.sendBinary(settings);
+if (result.success) {
+setStatus('Бинарный пакет успешно передан в устройство!', 'success');
+} else {
+setStatus('Ошибка передачи:' `${result.error}`, 'error');
+}
+} catch (err) {
+setStatus(err.message, 'error');
+} finally {
+setTransferButtonsDisabled(false);
+}
 });
-
 refreshBtn.addEventListener('click', loadPorts);
 renderPidCards();
 loadPorts();

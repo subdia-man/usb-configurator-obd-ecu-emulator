@@ -1,129 +1,418 @@
 <!DOCTYPE html>
-<html lang="ru">
+<html lang="ru" data-theme="dark">
 <head>
   <meta charset="UTF-8">
-  <title>Эмулятор ЭБУ — OBD-II Service 01</title>
+  <title>ECU Emulator — OBD-II Service 01</title>
   <style>
+    :root {
+      --bg-app: #0f1117;
+      --bg-panel: #161b26;
+      --bg-card: #1c2230;
+      --bg-input: #11151e;
+      --bg-badge: #131926;
+      --border-color: #2a3346;
+      --border-hover: #3d4b66;
+      --text-main: #e6edf3;
+      --text-muted: #8b949e;
+      --accent-blue: #3b82f6;
+      --accent-blue-hover: #2563eb;
+      --accent-cyan: #38bdf8;
+      --accent-green: #10b981;
+      --accent-green-hover: #059669;
+      --accent-red: #ef4444;
+      --accent-red-hover: #dc2626;
+      --shadow-card: 0 4px 12px rgba(0, 0, 0, 0.25);
+    }
+
+    [data-theme="light"] {
+      --bg-app: #f1f5f9;
+      --bg-panel: #ffffff;
+      --bg-card: #ffffff;
+      --bg-input: #f8fafc;
+      --bg-badge: #eff6ff;
+      --border-color: #cbd5e1;
+      --border-hover: #94a3b8;
+      --text-main: #0f172a;
+      --text-muted: #64748b;
+      --accent-blue: #2563eb;
+      --accent-blue-hover: #1d4ed8;
+      --accent-cyan: #0284c7;
+      --accent-green: #16a34a;
+      --accent-green-hover: #15803d;
+      --accent-red: #dc2626;
+      --accent-red-hover: #b91c1c;
+      --shadow-card: 0 2px 6px rgba(15, 23, 42, 0.06);
+    }
+
     * { box-sizing: border-box; }
+
     body {
-      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-      padding: 20px 28px;
-      max-width: 980px;
-      margin: auto;
-      background-color: #f8f9fa;
-      color: #202124;
-    }
-    h2 { margin-top: 0; margin-bottom: 16px; }
-
-    /* Панель настроек COM-порта в одну строку */
-    .connection-bar {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, sans-serif;
+      margin: 0;
+      padding: 18px 24px;
+      background-color: var(--bg-app);
+      color: var(--text-main);
+      height: 100vh;
       display: flex;
-      gap: 20px;
-      align-items: flex-end;
-      background: #ffffff;
-      padding: 14px 16px;
-      border: 1px solid #dadce0;
-      border-radius: 8px;
-      margin-bottom: 16px;
+      flex-direction: column;
+      overflow: hidden;
+      transition: background-color 0.2s, color 0.2s;
     }
-    .conn-group { display: flex; flex-direction: column; gap: 6px; }
-    .conn-controls { display: flex; gap: 8px; }
 
-    /* Сетка параметров: по 2 карточки в ряд */
+    /* Шапка приложения */
+    .app-header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      margin-bottom: 14px;
+      flex-shrink: 0;
+    }
+    .title-block { display: flex; align-items: center; gap: 12px; }
+    .title-block h2 { margin: 0; font-size: 19px; font-weight: 700; letter-spacing: 0.2px; }
+    .proto-tag {
+      font-family: monospace;
+      font-size: 11.5px;
+      padding: 3px 8px;
+      border-radius: 4px;
+      background: rgba(56, 189, 248, 0.12);
+      color: var(--accent-cyan);
+      border: 1px solid rgba(56, 189, 248, 0.3);
+      font-weight: 600;
+    }
+
+    .header-right { display: flex; align-items: center; gap: 12px; }
+
+    /* LED-индикатор состояния связи */
+    .conn-indicator {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      padding: 5px 12px;
+      border-radius: 20px;
+      background: var(--bg-panel);
+      border: 1px solid var(--border-color);
+      font-size: 12px;
+      font-weight: 700;
+      font-family: monospace;
+      letter-spacing: 0.5px;
+    }
+    .led-dot {
+      width: 9px;
+      height: 9px;
+      border-radius: 50%;
+      background-color: var(--text-muted);
+      transition: all 0.25s;
+    }
+    .conn-indicator.online .led-dot {
+      background-color: var(--accent-green);
+      box-shadow: 0 0 8px var(--accent-green);
+    }
+    .conn-indicator.online {
+      border-color: rgba(16, 185, 129, 0.4);
+      color: var(--accent-green);
+    }
+
+    /* Верхняя панель управления */
+    .top-bar {
+      display: flex;
+      justify-content: space-between;
+      align-items: flex-end;
+      flex-wrap: wrap;
+      gap: 14px;
+      background: var(--bg-panel);
+      padding: 12px 16px;
+      border: 1px solid var(--border-color);
+      border-radius: 10px;
+      margin-bottom: 14px;
+      box-shadow: var(--shadow-card);
+      flex-shrink: 0;
+    }
+    .bar-section { display: flex; gap: 10px; align-items: flex-end; flex-wrap: wrap; }
+    .conn-group { display: flex; flex-direction: column; gap: 5px; }
+    .conn-group label {
+      font-size: 11.5px;
+      text-transform: uppercase;
+      letter-spacing: 0.5px;
+      color: var(--text-muted);
+      font-weight: 600;
+    }
+    .conn-controls { display: flex; gap: 6px; }
+
+    /* Элементы форм и кнопки */
+    input, select, button {
+      padding: 7px 11px;
+      font-size: 13px;
+      border-radius: 6px;
+      border: 1px solid var(--border-color);
+      background-color: var(--bg-input);
+      color: var(--text-main);
+      outline: none;
+      transition: border-color 0.15s, background-color 0.15s, transform 0.05s;
+    }
+    input:focus, select:focus { border-color: var(--accent-blue); }
+    button {
+      cursor: pointer;
+      font-weight: 600;
+      background-color: var(--bg-card);
+    }
+    button:hover:not(:disabled) {
+      border-color: var(--border-hover);
+      background-color: rgba(255, 255, 255, 0.05);
+    }
+    [data-theme="light"] button:hover:not(:disabled) { background-color: #f1f5f9; }
+    button:active:not(:disabled) { transform: translateY(1px); }
+    button:disabled { opacity: 0.45; cursor: not-allowed; }
+
+    #connectBtn {
+      background-color: var(--accent-green);
+      color: #ffffff;
+      border: none;
+      min-width: 130px;
+    }
+    #connectBtn:hover:not(:disabled) { background-color: var(--accent-green-hover); }
+    #connectBtn.connected { background-color: var(--accent-red); }
+    #connectBtn.connected:hover:not(:disabled) { background-color: var(--accent-red-hover); }
+
+    #addPidBtn {
+      background-color: rgba(59, 130, 246, 0.15);
+      color: var(--accent-cyan);
+      border-color: rgba(59, 130, 246, 0.35);
+    }
+    #addPidBtn:hover:not(:disabled) { background-color: rgba(59, 130, 246, 0.25); }
+
+    /* Сетка карточек PID с красивым скроллбаром */
     .pid-grid {
       display: grid;
       grid-template-columns: repeat(2, 1fr);
       gap: 12px;
-      margin-bottom: 18px;
+      margin-bottom: 14px;
+      overflow-y: auto;
+      padding-right: 6px;
+      flex: 1;
+      align-content: start;
     }
+    .pid-grid::-webkit-scrollbar { width: 7px; }
+    .pid-grid::-webkit-scrollbar-track { background: transparent; }
+    .pid-grid::-webkit-scrollbar-thumb {
+      background: var(--border-color);
+      border-radius: 4px;
+    }
+    .pid-grid::-webkit-scrollbar-thumb:hover { background: var(--border-hover); }
+
     .pid-card {
-      background: #ffffff;
-      border: 1px solid #dadce0;
-      border-radius: 8px;
+      background: var(--bg-card);
+      border: 1px solid var(--border-color);
+      border-radius: 10px;
       padding: 12px 14px;
       display: flex;
       flex-direction: column;
       justify-content: space-between;
+      box-shadow: var(--shadow-card);
+      transition: border-color 0.15s;
+    }
+    .pid-card:hover { border-color: var(--border-hover); }
+
+    .card-header {
+      display: flex;
+      justify-content: space-between;
+      align-items: flex-start;
+      gap: 8px;
+      margin-bottom: 8px;
+    }
+    .card-title-wrap { display: flex; flex-direction: column; gap: 4px; }
+    .card-badges { display: flex; align-items: center; gap: 6px; }
+    .pid-hex-tag {
+      font-family: monospace;
+      font-size: 12px;
+      font-weight: 700;
+      padding: 2px 6px;
+      border-radius: 4px;
+      background: rgba(59, 130, 246, 0.18);
+      color: var(--accent-cyan);
+    }
+    .pid-bits-tag {
+      font-family: monospace;
+      font-size: 10.5px;
+      padding: 2px 5px;
+      border-radius: 4px;
+      background: var(--bg-input);
+      color: var(--text-muted);
+      border: 1px solid var(--border-color);
+    }
+    .pid-name { font-weight: 600; font-size: 13.5px; color: var(--text-main); }
+    .hint { font-size: 11.5px; color: var(--text-muted); }
+
+    .remove-btn {
+      background: transparent;
+      border: 1px solid transparent;
+      color: var(--text-muted);
+      font-size: 16px;
+      line-height: 1;
+      padding: 2px 6px;
+      border-radius: 5px;
+      opacity: 0.4;
+    }
+    .pid-card:hover .remove-btn { opacity: 1; }
+    .remove-btn:hover {
+      color: var(--accent-red) !important;
+      background-color: rgba(239, 68, 68, 0.15) !important;
+      border-color: rgba(239, 68, 68, 0.3) !important;
     }
 
-    label { display: block; margin-bottom: 6px; font-weight: 600; font-size: 13.5px; }
-    .hint { display: block; font-size: 11.5px; color: #5f6368; font-weight: normal; margin-top: 2px; }
-    .input-group { display: flex; align-items: center; gap: 8px; margin-top: 4px; }
-
-    input, select, button { padding: 7px 10px; font-size: 13.5px; border-radius: 4px; border: 1px solid #dadce0; }
-    input[type="number"] { width: 115px; font-weight: 600; }
-    input.invalid { border: 2px solid #d93025; background-color: #fce8e6; }
+    .input-group { display: flex; align-items: center; gap: 8px; }
+    input[type="number"] {
+      width: 125px;
+      font-family: monospace;
+      font-size: 14px;
+      font-weight: 700;
+    }
+    input.invalid {
+      border-color: var(--accent-red) !important;
+      background-color: rgba(239, 68, 68, 0.12);
+    }
 
     .phys-badge {
       flex: 1;
-      background-color: #f1f3f4;
-      border: 1px solid #dadce0;
-      border-radius: 4px;
-      padding: 7px 9px;
+      background-color: var(--bg-badge);
+      border: 1px solid var(--border-color);
+      border-radius: 6px;
+      padding: 7px 10px;
       font-family: monospace;
       font-size: 12.5px;
-      color: #1a73e8;
-      font-weight: bold;
+      color: var(--accent-cyan);
+      font-weight: 600;
       white-space: nowrap;
       overflow: hidden;
       text-overflow: ellipsis;
     }
-    .phys-badge.error { color: #d93025; background-color: #fce8e6; border-color: #d93025; }
+    .phys-badge.error {
+      color: var(--accent-red);
+      background-color: rgba(239, 68, 68, 0.12);
+      border-color: rgba(239, 68, 68, 0.4);
+    }
 
     /* Нижняя панель управления и прогресса */
     .footer-panel {
-      background: #ffffff;
-      border: 1px solid #dadce0;
-      border-radius: 8px;
-      padding: 14px 16px;
+      background: var(--bg-panel);
+      border: 1px solid var(--border-color);
+      border-radius: 10px;
+      padding: 12px 16px;
+      box-shadow: var(--shadow-card);
+      flex-shrink: 0;
     }
-    .actions { display: flex; gap: 12px; flex-wrap: wrap; margin-bottom: 12px; }
-    button { cursor: pointer; background-color: #ffffff; transition: background 0.15s; }
-    button:hover:not(:disabled) { background-color: #f1f3f4; }
-    #sendBtn { background-color: #1a73e8; color: white; border: none; font-weight: 600; }
-    #sendBtn:hover:not(:disabled) { background-color: #1557b0; }
-    button:disabled { opacity: 0.6; cursor: not-allowed; }
+    .footer-top {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 12px;
+      margin-bottom: 10px;
+    }
+    .actions { display: flex; gap: 10px; flex-wrap: wrap; }
+    .pid-counter { font-size: 12px; color: var(--text-muted); font-family: monospace; }
 
-    progress { width: 100%; height: 18px; }
-    #status { margin-top: 8px; font-weight: 600; font-size: 13.5px; }
-    .error-text { color: #d93025; }
+    #sendBtn {
+      background-color: var(--accent-blue);
+      color: #ffffff;
+      border: none;
+      padding: 8px 16px;
+    }
+    #sendBtn:hover:not(:disabled) { background-color: var(--accent-blue-hover); }
+
+    /* Кастомный прогресс-бар */
+    .progress-track {
+      width: 100%;
+      height: 6px;
+      background-color: var(--bg-input);
+      border-radius: 4px;
+      overflow: hidden;
+      border: 1px solid var(--border-color);
+    }
+    .progress-fill {
+      height: 100%;
+      width: 0%;
+      background: linear-gradient(90deg, var(--accent-blue), var(--accent-cyan));
+      transition: width 0.2s ease;
+    }
+
+    #status {
+      margin-top: 8px;
+      font-weight: 600;
+      font-size: 13px;
+      color: var(--text-muted);
+    }
+    .error-text { color: var(--accent-red) !important; }
+    .success-text { color: var(--accent-green) !important; }
   </style>
 </head>
 <body>
-  <h2>OBD-II Service 01 — Параметры ЭБУ</h2>
-
-  <div class="connection-bar">
-    <div class="conn-group">
-      <label for="portSelect" style="margin:0;">COM-порт устройства:</label>
-      <div class="conn-controls">
-        <select id="portSelect" style="min-width: 240px;"></select>
-        <button id="refreshBtn" type="button">Обновить</button>
+  <header class="app-header">
+    <div class="title-block">
+      <h2>ECU Emulator Studio</h2>
+      <span class="proto-tag">OBD-II • SERVICE 01</span>
+    </div>
+    <div class="header-right">
+      <div id="connIndicator" class="conn-indicator">
+        <span class="led-dot"></span>
+        <span id="connIndicatorText">OFFLINE</span>
       </div>
+      <button id="themeToggleBtn" type="button" title="Переключить тему оформления">☀️ Светлая</button>
+    </div>
+  </header>
+
+  <div class="top-bar">
+    <div class="bar-section">
+      <div class="conn-group">
+        <label for="portSelect">COM-порт ЭБУ</label>
+        <div class="conn-controls">
+          <select id="portSelect" style="min-width: 155px;"></select>
+          <button id="refreshBtn" type="button" title="Обновить список портов">↻</button>
+        </div>
+      </div>
+
+      <div class="conn-group">
+        <label for="baudSelect">Скорость (Baud)</label>
+        <select id="baudSelect">
+          <option value="9600">9600</option>
+          <option value="115200" selected>115200</option>
+        </select>
+      </div>
+
+      <button id="connectBtn" type="button">Подключиться</button>
     </div>
 
-    <div class="conn-group">
-      <label for="baudSelect" style="margin:0;">Скорость (Baud Rate):</label>
-      <select id="baudSelect">
-        <option value="9600">9600</option>
-        <option value="115200" selected>115200</option>
-      </select>
+    <div class="bar-section">
+      <div class="conn-group">
+        <label for="addPidSelect">Добавить параметр из справочника</label>
+        <div class="conn-controls">
+          <select id="addPidSelect" style="max-width: 220px;"></select>
+          <button id="addPidBtn" type="button">+ Добавить</button>
+          <button id="resetPidsBtn" type="button" title="Вернуть 12 базовых параметров">Сбросить</button>
+        </div>
+      </div>
     </div>
   </div>
 
-  <!-- Карточки PID генерируются автоматически из renderer.js в порядке возрастания -->
+  <!-- Сетка активных карточек PID -->
   <div id="pidGrid" class="pid-grid"></div>
 
   <div class="footer-panel">
-    <div class="actions">
-      <button id="loadJsonBtn" type="button">Загрузить из JSON</button>
-      <button id="saveJsonBtn" type="button">Сохранить в JSON</button>
-      <button id="sendBtn" type="button">Отправить BIN по USB</button>
+    <div class="footer-top">
+      <div class="actions">
+        <button id="loadJsonBtn" type="button">📂 Загрузить JSON</button>
+        <button id="saveJsonBtn" type="button">💾 Сохранить JSON</button>
+        <button id="sendBtn" type="button" disabled>⚡ Отправить BIN в ЭБУ</button>
+      </div>
+      <div id="pidCounter" class="pid-counter">Активно PID: 12</div>
     </div>
 
-    <progress id="progressBar" value="0" max="100"></progress>
-    <div id="status">Готов к работе</div>
+    <div class="progress-track">
+      <div id="progressFill" class="progress-fill"></div>
+    </div>
+    <div id="status">Не подключено. Выберите порт и нажмите «Подключиться»</div>
   </div>
 
+  <script src="pids.js"></script>
   <script src="renderer.js"></script>
 </body>
 </html>
