@@ -1,7 +1,7 @@
 {
-  "name": "usb-configurator",
+  "name": "ecu-emulator-studio",
   "version": "1.0.0",
-  "description": "",
+  "description": "OBD-II ECU Emulator Configurator",
   "main": "main.js",
   "scripts": {
     "start": "electron .",
@@ -12,12 +12,21 @@
   "author": "SubDia",
   "license": "ISC",
   "type": "commonjs",
+  "build": {
+    "appId": "com.ecu.emulator.studio",
+    "productName": "ECU Emulator Studio",
+    "win": {
+      "target": "nsis",
+      "icon": "assets/icon.ico"
+    }
+  },
   "dependencies": {
     "serialport": "^13.0.0"
   },
   "devDependencies": {
     "@electron/rebuild": "^4.2.1",
     "electron": "^45.6.1",
-    "electron-builder": "^26.18.0"
+    "electron-builder": "^26.18.0",
+    "png-to-ico": "^3.0.2"
   }
 }
