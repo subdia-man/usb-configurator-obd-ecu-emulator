@@ -82,34 +82,89 @@
 
     .header-right { display: flex; align-items: center; gap: 12px; }
 
-    /* LED-индикатор состояния связи */
-    .conn-indicator {
+    /* Неоновый монитор связи с бегущим импульсом */
+    .neon-scope {
+      position: relative;
       display: flex;
       align-items: center;
-      gap: 8px;
-      padding: 5px 12px;
-      border-radius: 20px;
-      background: var(--bg-panel);
+      gap: 12px;
+      padding: 6px 14px;
+      height: 38px;
+      min-width: 245px;
+      border-radius: 8px;
+      background: #0a0d14;
       border: 1px solid var(--border-color);
+      overflow: hidden;
+      transition: border-color 0.3s, box-shadow 0.3s;
+    }
+
+    [data-theme="light"] .neon-scope {
+      background: #0f172a; /* Оставляем тёмный экран осциллографа даже в светлой теме для контраста неона */
+    }
+
+    .neon-scope.online {
+      border-color: #00f5d4;
+      box-shadow:
+        0 0 12px rgba(0, 245, 212, 0.35),
+        inset 0 0 10px rgba(0, 245, 212, 0.15);
+    }
+
+    .scope-svg {
+      width: 110px;
+      height: 24px;
+      flex-shrink: 0;
+    }
+
+    /* Базовая тусклая линия в состоянии OFFLINE */
+    .pulse-base {
+      fill: none;
+      stroke: #263042;
+      stroke-width: 2;
+      stroke-linecap: round;
+      stroke-linejoin: round;
+    }
+
+    /* Неоновый бегущий импульс в состоянии ONLINE */
+    .pulse-beam {
+      fill: none;
+      stroke: #00f5d4;
+      stroke-width: 2.4;
+      stroke-linecap: round;
+      stroke-linejoin: round;
+      filter: drop-shadow(0 0 4px #00f5d4) drop-shadow(0 0 8px #00bbf9);
+      stroke-dasharray: 42 110;
+      stroke-dashoffset: 152;
+      opacity: 0;
+      transition: opacity 0.3s;
+    }
+
+    .neon-scope.online .pulse-beam {
+      opacity: 1;
+      animation: run-pulse 1.5s linear infinite;
+    }
+
+    @keyframes run-pulse {
+      0% {
+        stroke-dashoffset: 152;
+      }
+      100% {
+        stroke-dashoffset: 0;
+      }
+    }
+
+    .scope-label {
+      font-family: monospace;
       font-size: 12px;
       font-weight: 700;
-      font-family: monospace;
-      letter-spacing: 0.5px;
+      letter-spacing: 0.8px;
+      color: #64748b;
+      white-space: nowrap;
+      transition: color 0.3s, text-shadow 0.3s;
     }
-    .led-dot {
-      width: 9px;
-      height: 9px;
-      border-radius: 50%;
-      background-color: var(--text-muted);
-      transition: all 0.25s;
-    }
-    .conn-indicator.online .led-dot {
-      background-color: var(--accent-green);
-      box-shadow: 0 0 8px var(--accent-green);
-    }
-    .conn-indicator.online {
-      border-color: rgba(16, 185, 129, 0.4);
-      color: var(--accent-green);
+
+    .neon-scope.online .scope-label {
+      color: #00f5d4;
+      text-shadow: 0 0 8px rgba(0, 245, 212, 0.6);
     }
 
     /* Верхняя панель управления COM-портом и добавлением PID */
@@ -438,13 +493,18 @@
       <h2>ECU Emulator Studio</h2>
       <span class="proto-tag">OBD-II • SERVICE 01</span>
     </div>
-    <div class="header-right">
-      <div id="connIndicator" class="conn-indicator">
-        <span class="led-dot"></span>
-        <span id="connIndicatorText">OFFLINE</span>
+      <div class="header-right">
+        <div id="connIndicator" class="neon-scope">
+          <svg class="scope-svg" viewBox="0 0 120 26">
+            <!-- Траектория импульса: ровная линия -> всплеск -> затухание -> ровная линия -->
+            <path class="pulse-base" d="M 0,13 L 36,13 L 43,13 L 48,4 L 54,22 L 60,2 L 66,18 L 71,13 L 120,13" />
+            <path class="pulse-beam" d="M 0,13 L 36,13 L 43,13 L 48,4 L 54,22 L 60,2 L 66,18 L 71,13 L 120,13" />
+          </svg>
+          <span id="connIndicatorText" class="scope-label">LINK OFFLINE</span>
+        </div>
+        <button id="themeToggleBtn" type="button" title="Переключить тему оформления">☀️ Светлая</button>
       </div>
-      <button id="themeToggleBtn" type="button" title="Переключить тему оформления">☀️ Светлая</button>
-    </div>
+
   </header>
 
   <div class="top-bar">

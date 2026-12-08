@@ -120,7 +120,7 @@ function updateConnectionUI(connected) {
     connectBtn.textContent = 'Отключиться';
     connectBtn.classList.add('connected');
     connIndicator.classList.add('online');
-    connIndicatorText.textContent = `ONLINE (${portSelect.value})`;
+    connIndicatorText.textContent = `ACTIVE • ${portSelect.value}`;
     portSelect.disabled = true;
     baudSelect.disabled = true;
     refreshBtn.disabled = true;
@@ -129,7 +129,7 @@ function updateConnectionUI(connected) {
     connectBtn.textContent = 'Подключиться';
     connectBtn.classList.remove('connected');
     connIndicator.classList.remove('online');
-    connIndicatorText.textContent = 'OFFLINE';
+    connIndicatorText.textContent = 'LINK OFFLINE';
     portSelect.disabled = false;
     baudSelect.disabled = false;
     refreshBtn.disabled = false;
