@@ -3,6 +3,7 @@ const path = require('path');
 const fs = require('fs/promises');
 const { SerialPort } = require('serialport');
 const { SERVICE_01_PIDS } = require('./pids');
+const { VEHICLE_CATALOG, encodeModelAscii8 } = require('./vehicles');
 
 let mainWindow;
 let activePort = null; // Текущее активное соединение с МК
