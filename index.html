@@ -49,7 +49,7 @@
     body {
       font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, sans-serif;
       margin: 0;
-      padding: 18px 24px;
+      padding: 16px 24px;
       background-color: var(--bg-app);
       color: var(--text-main);
       height: 100vh;
@@ -64,7 +64,7 @@
       display: flex;
       justify-content: space-between;
       align-items: center;
-      margin-bottom: 14px;
+      margin-bottom: 12px;
       flex-shrink: 0;
     }
     .title-block { display: flex; align-items: center; gap: 12px; }
@@ -112,7 +112,7 @@
       color: var(--accent-green);
     }
 
-    /* Верхняя панель управления */
+    /* Верхняя панель управления COM-портом и добавлением PID */
     .top-bar {
       display: flex;
       justify-content: space-between;
@@ -123,14 +123,41 @@
       padding: 12px 16px;
       border: 1px solid var(--border-color);
       border-radius: 10px;
-      margin-bottom: 14px;
+      margin-bottom: 12px;
       box-shadow: var(--shadow-card);
       flex-shrink: 0;
     }
+
+    /* Панель выбора марки и модели ЭБУ */
+    .vehicle-bar {
+      display: flex;
+      justify-content: space-between;
+      align-items: flex-end;
+      flex-wrap: wrap;
+      gap: 14px;
+      background: var(--bg-panel);
+      padding: 12px 16px;
+      border: 1px solid var(--border-color);
+      border-radius: 10px;
+      margin-bottom: 12px;
+      box-shadow: var(--shadow-card);
+      flex-shrink: 0;
+    }
+    .vehicle-hex-preview {
+      background-color: var(--bg-badge);
+      border: 1px solid var(--border-color);
+      border-radius: 6px;
+      padding: 7px 12px;
+      font-family: monospace;
+      font-size: 12.5px;
+      color: var(--accent-cyan);
+      font-weight: 600;
+    }
+
     .bar-section { display: flex; gap: 10px; align-items: flex-end; flex-wrap: wrap; }
     .conn-group { display: flex; flex-direction: column; gap: 5px; }
     .conn-group label {
-      font-size: 11.5px;
+      font-size: 11px;
       text-transform: uppercase;
       letter-spacing: 0.5px;
       color: var(--text-muted);
@@ -185,7 +212,7 @@
       display: grid;
       grid-template-columns: repeat(2, 1fr);
       gap: 12px;
-      margin-bottom: 14px;
+      margin-bottom: 12px;
       overflow-y: auto;
       padding-right: 6px;
       flex: 1;
@@ -311,7 +338,7 @@
     .actions { display: flex; gap: 10px; flex-wrap: wrap; }
     .pid-counter { font-size: 12px; color: var(--text-muted); font-family: monospace; }
 
-    #sendBtn {
+        #sendBtn {
       background-color: var(--accent-blue);
       color: #ffffff;
       border: none;
@@ -393,7 +420,25 @@
     </div>
   </div>
 
-  <!-- Сетка активных карточек PID -->
+  <div class="vehicle-bar">
+    <div class="bar-section">
+      <div class="conn-group">
+        <label for="makeSelect">Производитель ЭБУ (Код)</label>
+        <select id="makeSelect" style="min-width: 220px;"></select>
+      </div>
+
+      <div class="conn-group">
+        <label for="modelSelect">Модель автомобиля (8 байт ASCII)</label>
+        <select id="modelSelect" style="min-width: 170px;"></select>
+      </div>
+    </div>
+
+    <div class="conn-group">
+      <label>Заголовок авто в BIN (1Б код + 8Б ASCII с пробелами)</label>
+      <div id="vehicleHexPreview" class="vehicle-hex-preview">02 | 46 6F 63 75 73 20 20 20 ("Focus   ")</div>
+    </div>
+  </div>
+
   <div id="pidGrid" class="pid-grid"></div>
 
   <div class="footer-panel">
@@ -413,6 +458,8 @@
   </div>
 
   <script src="pids.js"></script>
+  <script src="vehicles.js"></script>
   <script src="renderer.js"></script>
 </body>
 </html>
+

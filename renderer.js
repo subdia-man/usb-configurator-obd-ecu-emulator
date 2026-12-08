@@ -5,6 +5,9 @@ const connectBtn = document.getElementById('connectBtn');
 const connIndicator = document.getElementById('connIndicator');
 const connIndicatorText = document.getElementById('connIndicatorText');
 const themeToggleBtn = document.getElementById('themeToggleBtn');
+const makeSelect = document.getElementById('makeSelect');
+const modelSelect = document.getElementById('modelSelect');
+const vehicleHexPreview = document.getElementById('vehicleHexPreview');
 const addPidSelect = document.getElementById('addPidSelect');
 const addPidBtn = document.getElementById('addPidBtn');
 const resetPidsBtn = document.getElementById('resetPidsBtn');
@@ -17,10 +20,11 @@ const statusDiv = document.getElementById('status');
 const pidGrid = document.getElementById('pidGrid');
 
 const ALL_PIDS = window.SERVICE_01_PIDS;
+const VEHICLES = window.VEHICLE_CATALOG;
+
 const activeValues = new Map();
 let isConnected = false;
 
-// Переключение светлой и тёмной темы
 themeToggleBtn.addEventListener('click', () => {
   const htmlEl = document.documentElement;
   const isDark = htmlEl.getAttribute('data-theme') === 'dark';
@@ -33,7 +37,56 @@ themeToggleBtn.addEventListener('click', () => {
   }
 });
 
-// Инициализация стартового набора из 12 базовых PID
+function initVehicleSelectors() {
+  makeSelect.innerHTML = '';
+  VEHICLES.forEach((v) => {
+    const opt = document.createElement('option');
+    const hexCode = '0x' + v.code.toString(16).toUpperCase().padStart(2, '0');
+    opt.value = v.code;
+    opt.textContent = `${hexCode} — ${v.make}`;
+    if (v.code === 0x02) opt.selected = true;
+    makeSelect.appendChild(opt);
+  });
+
+  populateModelsForMake(Number(makeSelect.value));
+}
+
+function populateModelsForMake(makeCode, preferredModel = null) {
+  const vehicle = VEHICLES.find((v) => v.code === makeCode) || VEHICLES[0];
+  modelSelect.innerHTML = '';
+
+  vehicle.models.forEach((modelName) => {
+    const opt = document.createElement('option');
+    opt.value = modelName;
+    opt.textContent = modelName;
+    if (preferredModel && modelName === preferredModel) {
+      opt.selected = true;
+    }
+    modelSelect.appendChild(opt);
+  });
+
+  updateVehicleHexPreview();
+}
+
+function updateVehicleHexPreview() {
+  const makeCode = Number(makeSelect.value);
+  const modelName = modelSelect.value;
+  const paddedAscii = encodeModelAscii8(modelName);
+
+  const codeHex = makeCode.toString(16).toUpperCase().padStart(2, '0');
+  const asciiBytesHex = Array.from(paddedAscii)
+    .map((ch) => ch.charCodeAt(0).toString(16).toUpperCase().padStart(2, '0'))
+    .join(' ');
+
+  vehicleHexPreview.textContent = `${codeHex} | ${asciiBytesHex}  ("${paddedAscii}")`;
+}
+
+makeSelect.addEventListener('change', () => {
+  populateModelsForMake(Number(makeSelect.value));
+});
+
+modelSelect.addEventListener('change', updateVehicleHexPreview);
+
 function initDefaultPids() {
   activeValues.clear();
   ALL_PIDS.filter((item) => item.defaultVisible).forEach((item) => {
@@ -52,7 +105,6 @@ function setProgress(percent) {
   progressFill.style.width = `${percent}%`;
 }
 
-// Синхронизация состояния интерфейса и LED-индикатора с флагом подключения
 function updateConnectionUI(connected) {
   isConnected = connected;
 
@@ -246,8 +298,9 @@ resetPidsBtn.addEventListener('click', () => {
   setStatus('Восстановлен базовый набор параметров Service 01 (12 PID)');
 });
 
+// Сбор полной конфигурации: автомобиль + значения PID
 function validateAndCollectSettings() {
-  const settings = {};
+  const pids = {};
   const activeItems = ALL_PIDS.filter((item) => activeValues.has(item.pid));
 
   for (const item of activeItems) {
@@ -269,18 +322,39 @@ function validateAndCollectSettings() {
       );
     }
 
-    settings[item.key] = numValue;
+    pids[item.key] = numValue;
   }
 
-  return settings;
+  const makeCode = Number(makeSelect.value);
+  const vehicleObj = VEHICLES.find((v) => v.code === makeCode);
+
+  return {
+    vehicle: {
+      makeCode,
+      makeName: vehicleObj ? vehicleObj.make : 'Unknown',
+      model: modelSelect.value
+    },
+    pids
+  };
 }
 
-function applySettings(settings) {
+// Загрузка конфигурации из JSON (поддерживает и новый формат с vehicle, и старый)
+function applySettings(loadedData) {
+  if (loadedData.vehicle && loadedData.vehicle.makeCode !== undefined) {
+    const code = Number(loadedData.vehicle.makeCode);
+    const exists = VEHICLES.some((v) => v.code === code);
+    if (exists) {
+      makeSelect.value = code;
+      populateModelsForMake(code, loadedData.vehicle.model);
+    }
+  }
+
+  const pidSource = loadedData.pids ? loadedData.pids : loadedData;
   const newMap = new Map();
 
   for (const item of ALL_PIDS) {
-    if (settings[item.key] !== undefined) {
-      newMap.set(item.pid, settings[item.key]);
+    if (pidSource[item.key] !== undefined) {
+      newMap.set(item.pid, pidSource[item.key]);
     }
   }
 
@@ -313,72 +387,87 @@ async function loadPorts() {
   } catch (err) {
     setStatus(`Ошибка поиска портов: ${err.message}`, 'error');
   }
-  }
+}
+
 window.api.onProgress((percent) => {
-setProgress(percent);
-setStatus('Передача бинарных данных:' `${percent}%`);
+  setProgress(percent);
+  setStatus(`Передача бинарных данных: ${percent}%`);
 });
+
 loadJsonBtn.addEventListener('click', async () => {
-setTransferButtonsDisabled(true);
-setStatus('Выбор файла конфигурации...');
-try {
-const result = await window.api.loadJson();
-if (result.success) {
-applySettings(result.settings);
-validateAndCollectSettings();
-setStatus(`Настройки загружены из: ${result.filePath}`);
-} else if (result.canceled) {
-setStatus('Загрузка отменена');
-} else {
-setStatus(result.error, 'error');
-}
-} catch (err) {
-setStatus(err.message, 'error');
-} finally {
-setTransferButtonsDisabled(false);
-}
+  setTransferButtonsDisabled(true);
+  setStatus('Выбор файла конфигурации...');
+
+  try {
+    const result = await window.api.loadJson();
+    if (result.success) {
+      applySettings(result.settings);
+      validateAndCollectSettings();
+      setStatus(`Настройки загружены из: ${result.filePath}`, 'success');
+    } else if (result.canceled) {
+      setStatus('Загрузка отменена');
+    } else {
+      setStatus(result.error, 'error');
+    }
+  } catch (err) {
+    setStatus(err.message, 'error');
+  } finally {
+    setTransferButtonsDisabled(false);
+  }
 });
+
 saveJsonBtn.addEventListener('click', async () => {
-try {
-const settings = validateAndCollectSettings();
-setTransferButtonsDisabled(true);
-setStatus('Выбор файла для сохранения...');
-const result = await window.api.saveJson(settings);
-if (result.success) {
-setStatus(`JSON успешно сохранен: ${result.filePath}`);
-} else if (result.canceled) {
-setStatus('Сохранение отменено');
-} else {
-setStatus(`Ошибка сохранения: ${result.error}`, 'error');
-}
-} catch (err) {
-setStatus(err.message, 'error');
-} finally {
-setTransferButtonsDisabled(false);
-}
+  try {
+    const settings = validateAndCollectSettings();
+
+    setTransferButtonsDisabled(true);
+    setStatus('Выбор файла для сохранения...');
+
+    const result = await window.api.saveJson(settings);
+
+    if (result.success) {
+      setStatus(`JSON успешно сохранен: ${result.filePath}`, 'success');
+    } else if (result.canceled) {
+      setStatus('Сохранение отменено');
+    } else {
+      setStatus(`Ошибка сохранения: ${result.error}`, 'error');
+    }
+  } catch (err) {
+    setStatus(err.message, 'error');
+  } finally {
+    setTransferButtonsDisabled(false);
+  }
 });
+
 sendBtn.addEventListener('click', async () => {
-if (!isConnected) {
-setStatus('Ошибка: сначала установите связь с МК!', 'error');
-return;
-}
-try {
-const settings = validateAndCollectSettings();
-setTransferButtonsDisabled(true);
-setProgress(0);
-setStatus('Сериализация и отправка по USB...');
-const result = await window.api.sendBinary(settings);
-if (result.success) {
-setStatus('Бинарный пакет успешно передан в устройство!', 'success');
-} else {
-setStatus(`Ошибка передачи: ${result.error}`, 'error');
-}
-} catch (err) {
-setStatus(err.message, 'error');
-} finally {
-setTransferButtonsDisabled(false);
-}
+  if (!isConnected) {
+    setStatus('Ошибка: сначала установите связь с МК!', 'error');
+    return;
+  }
+
+  try {
+    const settings = validateAndCollectSettings();
+
+    setTransferButtonsDisabled(true);
+    setProgress(0);
+    setStatus('Сериализация и отправка по USB...');
+
+    const result = await window.api.sendBinary(settings);
+
+    if (result.success) {
+      setStatus('Бинарный пакет успешно передан в устройство!', 'success');
+    } else {
+      setStatus(`Ошибка передачи: ${result.error}`, 'error');
+    }
+  } catch (err) {
+    setStatus(err.message, 'error');
+  } finally {
+    setTransferButtonsDisabled(false);
+  }
 });
+
 refreshBtn.addEventListener('click', loadPorts);
+initVehicleSelectors();
 renderPidCards();
 loadPorts();
+
