@@ -552,15 +552,21 @@ ipcMain.handle('fetch-ecu-catalog', async () => {
         return { success: false, error: `Ошибка чтения Flash на слоте #${slotIndex}` };
       }
 
-      // Парсим 16-байтовый дескриптор (смещение 1..16 в 17-байтовом пакете)
+      // Парсим 16-байтовый дескриптор (смещение 1..16 в 17-байтовом пакете):
+      // [1]      : makeCode (1 байт)
+      // [2..9]   : model ASCII (8 байт)
+      // [10..13] : uid (4 байта Big-Endian)
+      // [14..16] : reserved (3 байта)
       const makeCode = resp.readUInt8(1);
       const modelRaw = resp.subarray(2, 10).toString('ascii').trim();
-      const reservedBytes = Array.from(resp.subarray(10, 17));
+      const uid = resp.readUInt32BE(10);
+      const reservedBytes = Array.from(resp.subarray(14, 17));
 
       slots.push({
         slotIndex,
         makeCode,
         model: modelRaw || 'Unknown',
+        uidHex: '0x' + uid.toString(16).toUpperCase().padStart(8, '0'),
         reservedHex: reservedBytes.map((b) => b.toString(16).toUpperCase().padStart(2, '0')).join(' ')
       });
     }

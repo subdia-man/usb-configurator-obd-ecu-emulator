@@ -630,7 +630,7 @@ function renderEcuCatalogModal(slots) {
 
     const itemEl = document.createElement('div');
     itemEl.className = 'slot-item';
-    itemEl.innerHTML = `
+        itemEl.innerHTML = `
       <div class="slot-main">
         <span class="slot-idx">SLOT #${slot.slotIndex}</span>
         <div>
@@ -638,7 +638,10 @@ function renderEcuCatalogModal(slots) {
           <div class="hint">Код марки: ${makeCodeHex} • Модель ASCII: "${slot.model}"</div>
         </div>
       </div>
-      <div class="slot-meta" title="7 зарезервированных байт дескриптора">RSV: [${slot.reservedHex}]</div>
+      <div style="text-align: right;">
+        <div class="slot-meta" style="font-weight: 700;">UID: ${slot.uidHex}</div>
+        <div class="hint" style="font-family: monospace;">RSV: [${slot.reservedHex}]</div>
+      </div>
     `;
 
     itemEl.addEventListener('click', () => {
