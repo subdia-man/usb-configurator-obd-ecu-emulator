@@ -519,6 +519,54 @@
     }
     .slot-title { font-weight: 700; font-size: 14px; color: var(--text-main); }
     .slot-meta { font-family: monospace; font-size: 11.5px; color: var(--accent-cyan); }
+
+        /* Выдвижная консоль монитора шины (TX / RX Log) */
+    .log-drawer {
+      margin-top: 10px;
+      border: 1px solid var(--border-color);
+      border-radius: 8px;
+      background: #090c12;
+      overflow: hidden;
+      display: flex;
+      flex-direction: column;
+    }
+    .log-toolbar {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      padding: 6px 12px;
+      background: rgba(255, 255, 255, 0.03);
+      border-bottom: 1px solid var(--border-color);
+      font-size: 12px;
+    }
+    .log-toolbar-left { display: flex; align-items: center; gap: 10px; }
+    .log-toolbar-right { display: flex; align-items: center; gap: 6px; }
+    .log-btn-sm {
+      padding: 3px 8px;
+      font-size: 11.5px;
+      border-radius: 4px;
+    }
+    .log-console {
+      height: 150px;
+      overflow-y: auto;
+      padding: 8px 12px;
+      font-family: monospace;
+      font-size: 12px;
+      line-height: 1.5;
+      color: #cbd5e1;
+      display: none; /* По умолчанию свёрнута, раскрывается кнопкой */
+    }
+    .log-drawer.expanded .log-console {
+      display: block;
+    }
+    .log-line { margin-bottom: 2px; word-break: break-all; }
+    .log-time { color: #64748b; margin-right: 6px; }
+    .log-dir-tx { color: #38bdf8; font-weight: 700; margin-right: 6px; }
+    .log-dir-rx { color: #10b981; font-weight: 700; margin-right: 6px; }
+    .log-len { color: #94a3b8; margin-right: 8px; }
+    .log-hex { color: #f8fafc; }
+    .log-note { color: #f59e0b; margin-left: 8px; font-style: italic; }
+
   </style>
 </head>
 <body>
@@ -613,6 +661,22 @@
       <div id="progressFill" class="progress-fill"></div>
     </div>
     <div id="status">Не подключено. Выберите порт и нажмите «Подключиться»</div>
+    <!-- Выдвижной монитор TX/RX -->
+    <div id="logDrawer" class="log-drawer">
+      <div class="log-toolbar">
+        <div class="log-toolbar-left">
+          <button id="toggleLogBtn" type="button" class="log-btn-sm">📟 Монитор TX/RX (Развернуть)</button>
+          <span id="logCountBadge" style="color: var(--text-muted); font-family: monospace;">Пакетов: 0</span>
+        </div>
+        <div class="log-toolbar-right">
+          <label style="font-size: 11.5px; color: var(--text-muted); display: flex; align-items: center; gap: 4px; cursor: pointer;">
+            <input type="checkbox" id="autoScrollLog" checked> Автопрокрутка
+          </label>
+          <button id="clearLogBtn" type="button" class="log-btn-sm">Очистить</button>
+        </div>
+      </div>
+      <div id="logConsole" class="log-console"></div>
+    </div>
   </div>
   
     <!-- Модальное окно HEX-дампа -->
