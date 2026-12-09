@@ -23,6 +23,24 @@ function createWindow() {
   mainWindow.loadFile('index.html');
 }
 
+// Отправка лога TX/RX пакетов в окно терминала
+function logSerialTraffic(direction, buffer, note = '') {
+  if (!mainWindow || mainWindow.isDestroyed()) return;
+  const now = new Date();
+  const timeStr = now.toTimeString().split(' ')[0] + '.' + String(now.getMilliseconds()).padStart(3, '0');
+  const hex = Array.from(buffer)
+    .map((b) => b.toString(16).toUpperCase().padStart(2, '0'))
+    .join(' ');
+
+  mainWindow.webContents.send('serial-log', {
+    time: timeStr,
+    direction, // 'TX' или 'RX'
+    length: buffer.length,
+    hex,
+    note
+  });
+}
+
 app.whenReady().then(createWindow);
 
 // При закрытии приложения корректно закрываем порт
@@ -82,6 +100,7 @@ function sendCommandAndWaitResponse(port, txPacket, timeoutMs = 1500) {
     };
 
     port.on('data', onData);
+    logSerialTraffic('TX', txPacket);
     port.write(txPacket, (err) => {
       if (err) {
         cleanup();
@@ -106,6 +125,11 @@ ipcMain.handle('connect-device', async (_event, { portPath, baudRate }) => {
   try {
     await new Promise((resolve, reject) => {
       port.open((err) => (err ? reject(new Error(`Не удалось открыть порт: ${err.message}`)) : resolve()));
+    });
+
+    // Глобальный перехват всех входящих байт от МК для монитора шины
+    port.on('data', (rawChunk) => {
+      logSerialTraffic('RX', rawChunk);
     });
 
     // Отслеживаем физическое отдергивание кабеля USB
@@ -425,6 +449,7 @@ function sendAndReceiveExact(port, txPacket, expectedLength, timeoutMs = 1500) {
 
     port.on('data', onData);
     if (txPacket) {
+      logSerialTraffic('TX', txPacket);
       port.write(txPacket, (err) => {
         if (err) {
           cleanup();
@@ -484,6 +509,7 @@ function requestNextCatalogEntry(port, timeoutMs = 1500) {
 
     port.on('data', onData);
     const reqPacket = Buffer.from([0xAA, 0xB1, 0x06]);
+    logSerialTraffic('TX', reqPacket);
     port.write(reqPacket, (err) => {
       if (err) {
         cleanup();
@@ -602,6 +628,7 @@ ipcMain.handle('download-ecu-slot', async (_event, slotIndex) => {
 
     // Отправляем финальный ACK за последний принятый пакет, чтобы МК завершил транзакцию
     await new Promise((resolve, reject) => {
+      logSerialTraffic('TX', okAck, 'Final ACK');
       activePort.write(okAck, (err) => (err ? reject(err) : resolve()));
     });
 

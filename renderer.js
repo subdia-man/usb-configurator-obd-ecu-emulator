@@ -32,6 +32,12 @@ const ecuCatalogTitle = document.getElementById('ecuCatalogTitle');
 const ecuCatalogBody = document.getElementById('ecuCatalogBody');
 const closeCatalogModalBtn = document.getElementById('closeCatalogModalBtn');
 const cancelCatalogModalBtn = document.getElementById('cancelCatalogModalBtn');
+const logDrawer = document.getElementById('logDrawer');
+const toggleLogBtn = document.getElementById('toggleLogBtn');
+const logCountBadge = document.getElementById('logCountBadge');
+const autoScrollLog = document.getElementById('autoScrollLog');
+const clearLogBtn = document.getElementById('clearLogBtn');
+const logConsole = document.getElementById('logConsole');
 
 const ALL_PIDS = window.SERVICE_01_PIDS;
 const VEHICLES = window.VEHICLE_CATALOG;
@@ -678,6 +684,49 @@ closeCatalogModalBtn.addEventListener('click', () => ecuCatalogModal.classList.r
 cancelCatalogModalBtn.addEventListener('click', () => ecuCatalogModal.classList.remove('open'));
 ecuCatalogModal.addEventListener('click', (e) => {
   if (e.target === ecuCatalogModal) ecuCatalogModal.classList.remove('open');
+});
+
+let totalLoggedPackets = 0;
+
+toggleLogBtn.addEventListener('click', () => {
+  const isExpanded = logDrawer.classList.toggle('expanded');
+  toggleLogBtn.textContent = isExpanded
+    ? '📟 Монитор TX/RX (Свернуть)'
+    : '📟 Монитор TX/RX (Развернуть)';
+  if (isExpanded && autoScrollLog.checked) {
+    logConsole.scrollTop = logConsole.scrollHeight;
+  }
+});
+
+clearLogBtn.addEventListener('click', () => {
+  logConsole.innerHTML = '';
+  totalLoggedPackets = 0;
+  logCountBadge.textContent = 'Пакетов: 0';
+});
+
+window.api.onSerialLog((entry) => {
+  totalLoggedPackets++;
+  logCountBadge.textContent = `Пакетов: ${totalLoggedPackets}`;
+
+  const line = document.createElement('div');
+  line.className = 'log-line';
+
+  const dirClass = entry.direction === 'TX' ? 'log-dir-tx' : 'log-dir-rx';
+  const arrow = entry.direction === 'TX' ? 'TX →' : 'RX ←';
+  const noteHtml = entry.note ? `<span class="log-note">// ${entry.note}</span>` : '';
+
+  line.innerHTML = `<span class="log-time">[${entry.time}]</span><span class="${dirClass}">${arrow}</span><span class="log-len">(${entry.length}Б)</span><span class="log-hex">${entry.hex}</span>${noteHtml}`;
+
+  logConsole.appendChild(line);
+
+  // Ограничиваем буфер консоли последними 300 записями, чтобы интерфейс не тормозил
+  if (logConsole.children.length > 300) {
+    logConsole.removeChild(logConsole.firstChild);
+  }
+
+  if (autoScrollLog.checked && logDrawer.classList.contains('expanded')) {
+    logConsole.scrollTop = logConsole.scrollHeight;
+  }
 });
 
 refreshBtn.addEventListener('click', loadPorts);
