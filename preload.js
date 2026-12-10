@@ -14,5 +14,5 @@ contextBridge.exposeInMainWorld('api', {
   onProgress: (callback) => ipcRenderer.on('transfer-progress', (_event, value) => callback(value)),
   onDisconnected: (callback) => ipcRenderer.on('device-disconnected', (_event, reason) => callback(reason)),
   onSerialLog: (callback) => ipcRenderer.on('serial-log', (_event, entry) => callback(entry)),
-  saveLog: (text) => ipcRenderer.invoke('save-log', text)
+  saveLog: (payload) => ipcRenderer.invoke('save-log', payload)
 });

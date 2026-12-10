@@ -311,14 +311,18 @@ ipcMain.handle('save-bin', async (_event, settings) => {
   }
 });
 
-ipcMain.handle('save-log', async (_event, text) => {
+ipcMain.handle('save-log', async (_event, payload) => {
   try {
     const win = BrowserWindow.getFocusedWindow() || mainWindow;
+    const text = typeof payload === 'string' ? payload : payload.text;
+    const rawUid = typeof payload === 'object' && payload?.uidHex ? String(payload.uidHex) : '';
+    const safeUid = rawUid.replace(/[^0-9a-fA-FxX]/g, '');
     const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
+    const defaultPath = safeUid ? `ecu_log_${safeUid}.txt` : `ecu_log_${stamp}.txt`;
 
     const { filePath, canceled } = await dialog.showSaveDialog(win, {
       title: 'Сохранить лог TX/RX',
-      defaultPath: `ecu_log_${stamp}.txt`,
+      defaultPath,
       filters: [{ name: 'Text Files', extensions: ['txt'] }]
     });
 

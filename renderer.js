@@ -428,6 +428,7 @@ loadJsonBtn.addEventListener('click', async () => {
     const result = await window.api.loadJson();
     if (result.success) {
       applySettings(result.settings);
+      activeUidHex = null;
       validateAndCollectSettings();
       setStatus(`Настройки загружены из: ${result.filePath}`, 'success');
     } else if (result.canceled) {
@@ -668,6 +669,7 @@ async function downloadSelectedSlot(slot) {
     const result = await window.api.downloadEcuSlot(slot.slotIndex);
 
     if (result.success) {
+      activeUidHex = slot.uidHex || null;
       applySettings(result.settings);
       validateAndCollectSettings();
       setStatus(
@@ -693,6 +695,7 @@ ecuCatalogModal.addEventListener('click', (e) => {
 let totalLoggedPackets = 0;
 const MAX_SAVED_LOG_LINES = 5000;
 const logHistory = [];
+let activeUidHex = null;
 
 toggleLogBtn.addEventListener('click', () => {
   const isExpanded = logDrawer.classList.toggle('expanded');
@@ -708,6 +711,7 @@ clearLogBtn.addEventListener('click', () => {
   logConsole.innerHTML = '';
   totalLoggedPackets = 0;
   logHistory.length = 0;
+  activeUidHex = null;
   logCountBadge.textContent = 'Пакетов: 0';
 });
 
@@ -742,12 +746,6 @@ window.api.onSerialLog((entry) => {
   }
 });
 
-saveLogBtn.addEventListener('click', async () => {
-  if (logHistory.length === 0) {
-    setStatus('Лог пуст — сохранять нечего');
-    return;
-  }
-
   saveLogBtn.addEventListener('click', async () => {
   if (logHistory.length === 0) {
     setStatus('Лог пуст — сохранять нечего');
@@ -764,15 +762,16 @@ saveLogBtn.addEventListener('click', async () => {
     `Порт: ${portSelect.value || 'не выбран'} (${isConnected ? 'подключён' : 'отключён'})`,
     `Скорость: ${baudSelect.value} бод`,
     `Авто: ${makeLabel} (${makeCodeHex}) — ${modelLabel}`,
+    ...(activeUidHex ? [`UID: ${activeUidHex}`] : []),
     `Записей: ${logHistory.length}`,
     '---'
   ];
 
-  const payload = [...headerLines, ...logHistory].join('\r\n') + '\r\n';
+  const text = [...headerLines, ...logHistory].join('\r\n') + '\r\n';
 
   saveLogBtn.disabled = true;
   try {
-    const result = await window.api.saveLog(payload);
+    const result = await window.api.saveLog({ text, uidHex: activeUidHex });
     if (result.success) {
       setStatus(`Лог сохранён (${logHistory.length} строк): ${result.filePath}`, 'success');
     } else if (result.canceled) {
@@ -791,4 +790,3 @@ refreshBtn.addEventListener('click', loadPorts);
 initVehicleSelectors();
 renderPidCards();
 loadPorts();
-
