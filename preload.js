@@ -11,6 +11,7 @@ contextBridge.exposeInMainWorld('api', {
   sendBinary: (settings) => ipcRenderer.invoke('send-binary', settings),
   fetchEcuCatalog: () => ipcRenderer.invoke('fetch-ecu-catalog'),
   downloadEcuSlot: (slotIndex) => ipcRenderer.invoke('download-ecu-slot', slotIndex),
+  deleteEcuSlot: (slotIndex) => ipcRenderer.invoke('delete-ecu-slot', slotIndex),
   onProgress: (callback) => ipcRenderer.on('transfer-progress', (_event, value) => callback(value)),
   onDisconnected: (callback) => ipcRenderer.on('device-disconnected', (_event, reason) => callback(reason)),
   onSerialLog: (callback) => ipcRenderer.on('serial-log', (_event, entry) => callback(entry)),

@@ -44,6 +44,12 @@ function describePacket(direction, buffer) {
     return `слот #${slot}`;
   }
 
+  // --- Удаление слота # ---
+  if (len === 5 && buffer[1] === 0xB3 && buffer[4] === 0x06) {
+    const slot = buffer.readUInt16BE(2);
+    return `удалить слот #${slot}`;
+  }
+
   if (len === 8 && buffer[1] === 0xCC) {
     const fileSize = buffer.readUInt16BE(2);
     const totalPackets = buffer.readUInt16BE(5);
@@ -723,6 +729,40 @@ ipcMain.handle('download-ecu-slot', async (_event, slotIndex) => {
       settings: parsedSettings,
       byteLength: fullBinary.length
     };
+  } catch (err) {
+    return { success: false, error: err.message };
+  }
+});
+
+// Шаг 4: Удаление выбранного слота по команде [0xAA, 0xB3, Slot_Hi, Slot_Lo, 0x06]
+ipcMain.handle('delete-ecu-slot', async (_event, slotIndex) => {
+  if (!activePort || !activePort.isOpen) {
+    return { success: false, error: 'Связь с микроконтроллером не установлена' };
+  }
+
+  try {
+    const deleteCmd = Buffer.alloc(5);
+    deleteCmd.writeUInt8(0xAA, 0);
+    deleteCmd.writeUInt8(0xB3, 1);
+    deleteCmd.writeUInt16BE(Number(slotIndex) & 0xFFFF, 2);
+    deleteCmd.writeUInt8(0x06, 4);
+
+    // Таймаут 2000 мс с запасом на стирание сектора W25Q128 (~45-400 мс)
+    const response = await sendCommandAndWaitResponse(activePort, deleteCmd, 2000);
+
+    if (response[1] === 0x00) {
+      return { success: true };
+    } else if (response[1] === 0xFF) {
+      return {
+        success: false,
+        error: `Микроконтроллер отклонил удаление слота #${slotIndex} (0xAA, 0xFF, 0x06)`
+      };
+    } else {
+      return {
+        success: false,
+        error: `Неожиданный ответ МК при удалении: 0x${response[1].toString(16).toUpperCase()}`
+      };
+    }
   } catch (err) {
     return { success: false, error: err.message };
   }

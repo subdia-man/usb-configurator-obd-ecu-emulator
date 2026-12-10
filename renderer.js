@@ -587,15 +587,17 @@ hexModal.addEventListener('click', (e) => {
   if (e.target === hexModal) hexModal.classList.remove('open');
 });
 
-// Запрос списка конфигураций из Flash-памяти МК
-fetchEcuBtn.addEventListener('click', async () => {
+// Запрос списка конфигураций из Flash-памяти МК (используется и при открытии, и после удаления)
+async function openOrRefreshEcuCatalog(isRefreshAfterDelete = false) {
   if (!isConnected) {
     setStatus('Ошибка: сначала установите связь с МК!', 'error');
     return;
   }
 
   setTransferButtonsDisabled(true);
-  setStatus('Запрос списка конфигураций из Flash ЭБУ (0xAA, 0xBB, 0x06)...');
+  if (!isRefreshAfterDelete) {
+    setStatus('Запрос списка конфигураций из Flash ЭБУ (0xAA, 0xBB, 0x06)...');
+  }
 
   try {
     const result = await window.api.fetchEcuCatalog();
@@ -606,18 +608,23 @@ fetchEcuBtn.addEventListener('click', async () => {
     }
 
     if (!result.slots || result.slots.length === 0) {
-      setStatus('Во Flash-памяти ЭБУ не найдено сохранённых конфигураций', 'error');
+      ecuCatalogModal.classList.remove('open');
+      setStatus('Во Flash-памяти ЭБУ не осталось сохранённых конфигураций');
       return;
     }
 
     renderEcuCatalogModal(result.slots);
-    setStatus(`Найдено конфигураций во Flash: ${result.slots.length}. Выберите нужную в окне.`);
+    if (!isRefreshAfterDelete) {
+      setStatus(`Найдено конфигураций во Flash: ${result.slots.length}. Выберите нужную в окне.`);
+    }
   } catch (err) {
     setStatus(`Ошибка выгрузки: ${err.message}`, 'error');
   } finally {
     setTransferButtonsDisabled(false);
   }
-});
+}
+
+fetchEcuBtn.addEventListener('click', () => openOrRefreshEcuCatalog(false));
 
 // Отрисовка списка найденных во Flash слотов
 function renderEcuCatalogModal(slots) {
@@ -632,7 +639,7 @@ function renderEcuCatalogModal(slots) {
 
     const itemEl = document.createElement('div');
     itemEl.className = 'slot-item';
-        itemEl.innerHTML = `
+    itemEl.innerHTML = `
       <div class="slot-main">
         <span class="slot-idx">SLOT #${slot.slotIndex}</span>
         <div>
@@ -640,15 +647,29 @@ function renderEcuCatalogModal(slots) {
           <div class="hint">Код марки: ${makeCodeHex} • Модель ASCII: "${slot.model}"</div>
         </div>
       </div>
-      <div style="text-align: right;">
-        <div class="slot-meta" style="font-weight: 700;">UID: ${slot.uidHex}</div>
-        <div class="hint" style="font-family: monospace;">RSV: [${slot.reservedHex}]</div>
+      <div style="display: flex; align-items: center; gap: 12px;">
+        <div style="text-align: right;">
+          <div class="slot-meta" style="font-weight: 700;">UID: ${slot.uidHex}</div>
+          <div class="hint" style="font-family: monospace;">RSV: [${slot.reservedHex}]</div>
+        </div>
+        <button type="button" class="slot-delete-btn" title="Удалить конфигурацию из Flash"
+          style="padding: 6px 10px; border-radius: 6px; border: 1px solid #dc2626; background: rgba(220, 38, 38, 0.12); color: #ef4444; font-weight: 600; cursor: pointer;">
+          🗑 Delete
+        </button>
       </div>
     `;
 
+    // Клик по самой строке слота — скачивание
     itemEl.addEventListener('click', () => {
       ecuCatalogModal.classList.remove('open');
       downloadSelectedSlot(slot);
+    });
+
+    // Клик по кнопке Delete — удаление без запуска скачивания
+    const deleteBtn = itemEl.querySelector('.slot-delete-btn');
+    deleteBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      deleteSelectedSlot(slot, deleteBtn);
     });
 
     listDiv.appendChild(itemEl);
@@ -657,6 +678,45 @@ function renderEcuCatalogModal(slots) {
   ecuCatalogBody.innerHTML = '';
   ecuCatalogBody.appendChild(listDiv);
   ecuCatalogModal.classList.add('open');
+}
+
+// Удаление выбранного слота из Flash ЭБУ
+async function deleteSelectedSlot(slot, btnEl) {
+  const confirmed = window.confirm(
+    `Удалить SLOT #${slot.slotIndex} (${slot.model}, UID: ${slot.uidHex}) из Flash-памяти ЭБУ?`
+  );
+  if (!confirmed) return;
+
+  // Блокируем все кнопки удаления в списке на время стирания сектора
+  const allDeleteBtns = ecuCatalogBody.querySelectorAll('.slot-delete-btn');
+  allDeleteBtns.forEach((b) => (b.disabled = true));
+  if (btnEl) btnEl.textContent = '⏳...';
+
+  setTransferButtonsDisabled(true);
+  setStatus(`Удаление SLOT #${slot.slotIndex} (${slot.model}) из Flash ЭБУ...`);
+
+  try {
+    const result = await window.api.deleteEcuSlot(slot.slotIndex);
+
+    if (result.success) {
+      if (activeUidHex === slot.uidHex) {
+        activeUidHex = null;
+      }
+      setStatus(`SLOT #${slot.slotIndex} (${slot.model}) успешно удалён из ЭБУ!`, 'success');
+      // Перечитываем каталог с МК, так как индексы оставшихся слотов сдвинулись
+      await openOrRefreshEcuCatalog(true);
+    } else {
+      setStatus(`Ошибка удаления слота: ${result.error}`, 'error');
+      allDeleteBtns.forEach((b) => (b.disabled = false));
+      if (btnEl) btnEl.textContent = '🗑 Delete';
+    }
+  } catch (err) {
+    setStatus(`Ошибка при удалении слота: ${err.message}`, 'error');
+    allDeleteBtns.forEach((b) => (b.disabled = false));
+    if (btnEl) btnEl.textContent = '🗑 Delete';
+  } finally {
+    setTransferButtonsDisabled(false);
+  }
 }
 
 // Скачивание выбранного слота и применение настроек в форму
