@@ -680,11 +680,58 @@ function renderEcuCatalogModal(slots) {
   ecuCatalogModal.classList.add('open');
 }
 
+// Кастомное модальное окно подтверждения вместо системного window.confirm
+function showCustomConfirm({ title = 'Подтверждение', message, confirmText = '🗑 Удалить' }) {
+  return new Promise((resolve) => {
+    const modal = document.getElementById('confirmModal');
+    const titleEl = document.getElementById('confirmModalTitle');
+    const msgEl = document.getElementById('confirmModalMessage');
+    const okBtn = document.getElementById('okConfirmModalBtn');
+    const cancelBtn = document.getElementById('cancelConfirmModalBtn');
+    const closeBtn = document.getElementById('closeConfirmModalBtn');
+
+    titleEl.textContent = title;
+    msgEl.innerHTML = message;
+    okBtn.textContent = confirmText;
+
+    const cleanup = (result) => {
+      modal.classList.remove('open');
+      okBtn.removeEventListener('click', onOk);
+      cancelBtn.removeEventListener('click', onCancel);
+      closeBtn.removeEventListener('click', onCancel);
+      modal.removeEventListener('click', onBackdrop);
+      document.removeEventListener('keydown', onKeyDown);
+      resolve(result);
+    };
+
+    const onOk = () => cleanup(true);
+    const onCancel = () => cleanup(false);
+    const onBackdrop = (e) => {
+      if (e.target === modal) cleanup(false);
+    };
+    const onKeyDown = (e) => {
+      if (e.key === 'Escape') cleanup(false);
+      if (e.key === 'Enter') cleanup(true);
+    };
+
+    okBtn.addEventListener('click', onOk);
+    cancelBtn.addEventListener('click', onCancel);
+    closeBtn.addEventListener('click', onCancel);
+    modal.addEventListener('click', onBackdrop);
+    document.addEventListener('keydown', onKeyDown);
+
+    modal.classList.add('open');
+    cancelBtn.focus(); // Фокус по умолчанию на "Отмена" для безопасности
+  });
+}
+
 // Удаление выбранного слота из Flash ЭБУ
 async function deleteSelectedSlot(slot, btnEl) {
-  const confirmed = window.confirm(
-    `Удалить SLOT #${slot.slotIndex} (${slot.model}, UID: ${slot.uidHex}) из Flash-памяти ЭБУ?`
-  );
+  const confirmed = await showCustomConfirm({
+    title: 'Удаление конфигурации',
+    message: `Вы действительно хотите удалить <b>SLOT #${slot.slotIndex}</b> (${slot.model}, 
+    UID: <code>${slot.uidHex}</code>) из Flash-памяти ЭБУ?`
+  });
   if (!confirmed) return;
 
   // Блокируем все кнопки удаления в списке на время стирания сектора
