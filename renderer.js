@@ -37,6 +37,7 @@ const toggleLogBtn = document.getElementById('toggleLogBtn');
 const logCountBadge = document.getElementById('logCountBadge');
 const autoScrollLog = document.getElementById('autoScrollLog');
 const clearLogBtn = document.getElementById('clearLogBtn');
+const saveLogBtn = document.getElementById('saveLogBtn');
 const logConsole = document.getElementById('logConsole');
 
 const ALL_PIDS = window.SERVICE_01_PIDS;
@@ -690,6 +691,8 @@ ecuCatalogModal.addEventListener('click', (e) => {
 });
 
 let totalLoggedPackets = 0;
+const MAX_SAVED_LOG_LINES = 5000;
+const logHistory = [];
 
 toggleLogBtn.addEventListener('click', () => {
   const isExpanded = logDrawer.classList.toggle('expanded');
@@ -704,6 +707,7 @@ toggleLogBtn.addEventListener('click', () => {
 clearLogBtn.addEventListener('click', () => {
   logConsole.innerHTML = '';
   totalLoggedPackets = 0;
+  logHistory.length = 0;
   logCountBadge.textContent = 'Пакетов: 0';
 });
 
@@ -717,6 +721,12 @@ window.api.onSerialLog((entry) => {
   const dirClass = entry.direction === 'TX' ? 'log-dir-tx' : 'log-dir-rx';
   const arrow = entry.direction === 'TX' ? 'TX →' : 'RX ←';
   const noteHtml = entry.note ? `<span class="log-note">// ${entry.note}</span>` : '';
+  const plainArrow = entry.direction === 'TX' ? 'TX ->' : 'RX <-';
+  const plainNote = entry.note ? ` // ${entry.note}` : '';
+  logHistory.push(`[${entry.time}] ${plainArrow} (${entry.length}Б) ${entry.hex}${plainNote}`);
+  if (logHistory.length > MAX_SAVED_LOG_LINES) {
+    logHistory.shift();
+  }
 
   line.innerHTML = `<span class="log-time">[${entry.time}]</span><span class="${dirClass}">${arrow}</span><span class="log-len">(${entry.length}Б)</span><span class="log-hex">${entry.hex}</span>${noteHtml}`;
 
@@ -729,6 +739,51 @@ window.api.onSerialLog((entry) => {
 
   if (autoScrollLog.checked && logDrawer.classList.contains('expanded')) {
     logConsole.scrollTop = logConsole.scrollHeight;
+  }
+});
+
+saveLogBtn.addEventListener('click', async () => {
+  if (logHistory.length === 0) {
+    setStatus('Лог пуст — сохранять нечего');
+    return;
+  }
+
+  saveLogBtn.addEventListener('click', async () => {
+  if (logHistory.length === 0) {
+    setStatus('Лог пуст — сохранять нечего');
+    return;
+  }
+
+  const makeCode = Number(makeSelect.value);
+  const makeCodeHex = '0x' + makeCode.toString(16).toUpperCase().padStart(2, '0');
+  const vehicleObj = VEHICLES.find((v) => v.code === makeCode);
+  const makeLabel = vehicleObj ? vehicleObj.make : 'Unknown';
+  const modelLabel = modelSelect.value || '—';
+
+  const headerLines = [
+    `Порт: ${portSelect.value || 'не выбран'} (${isConnected ? 'подключён' : 'отключён'})`,
+    `Скорость: ${baudSelect.value} бод`,
+    `Авто: ${makeLabel} (${makeCodeHex}) — ${modelLabel}`,
+    `Записей: ${logHistory.length}`,
+    '---'
+  ];
+
+  const payload = [...headerLines, ...logHistory].join('\r\n') + '\r\n';
+
+  saveLogBtn.disabled = true;
+  try {
+    const result = await window.api.saveLog(payload);
+    if (result.success) {
+      setStatus(`Лог сохранён (${logHistory.length} строк): ${result.filePath}`, 'success');
+    } else if (result.canceled) {
+      setStatus('Сохранение лога отменено');
+    } else {
+      setStatus(`Ошибка сохранения лога: ${result.error}`, 'error');
+    }
+  } catch (err) {
+    setStatus(`Ошибка сохранения лога: ${err.message}`, 'error');
+  } finally {
+    saveLogBtn.disabled = false;
   }
 });
 

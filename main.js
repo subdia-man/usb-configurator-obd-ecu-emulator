@@ -3,7 +3,7 @@ const path = require('path');
 const fs = require('fs/promises');
 const { SerialPort } = require('serialport');
 const { SERVICE_01_PIDS } = require('./pids');
-const { encodeModelAscii8 } = require('./vehicles');
+const { VEHICLE_CATALOG, encodeModelAscii8 } = require('./vehicles');
 
 let mainWindow;
 let activePort = null; // Текущее активное соединение с МК
@@ -23,6 +23,52 @@ function createWindow() {
   mainWindow.loadFile('index.html');
 }
 
+function describePacket(direction, buffer) {
+  const len = buffer.length;
+  if (len < 3 || buffer[0] !== 0xAA) return '';
+
+  if (len === 3 && buffer[2] === 0x06) {
+    if (buffer[1] === 0x00) {
+      if (direction === 'RX') return 'OK / конец списка';
+      return activePort && activePort.isOpen ? 'ACK' : 'ping';
+    }
+    if (buffer[1] === 0xFF) {
+      return direction === 'TX' ? 'отключение' : 'FAIL / занят';
+    }
+    if (buffer[1] === 0xBB) return 'каталог: старт';
+    if (buffer[1] === 0xB1) return 'каталог: след. слот';
+  }
+
+  if (len === 5 && buffer[1] === 0xB2 && buffer[4] === 0x06) {
+    const slot = buffer.readUInt16BE(2);
+    return `слот #${slot}`;
+  }
+
+  if (len === 8 && buffer[1] === 0xCC) {
+    const fileSize = buffer.readUInt16BE(2);
+    const totalPackets = buffer.readUInt16BE(5);
+    return `файл: ${fileSize}Б, ${totalPackets} пак.`;
+  }
+
+  if (direction === 'RX' && len === 17) {
+    const makeCode = buffer.readUInt8(1);
+    const makeObj = VEHICLE_CATALOG.find((v) => v.code === makeCode);
+    const makeLabel = makeObj
+      ? makeObj.make.split(' ')[0]
+      : `0x${makeCode.toString(16).toUpperCase().padStart(2, '0')}`;
+    const model = buffer.subarray(2, 10).toString('ascii').trim() || '?';
+    const uid = buffer.readUInt32BE(10).toString(16).toUpperCase().padStart(8, '0');
+    return `слот: ${makeLabel} ${model} (0x${uid})`;
+  }
+
+  if (len === 64 && buffer[63] === 0x00) {
+    const idx = buffer.readUInt16BE(1);
+    return `пакет #${idx}`;
+  }
+
+  return '';
+}
+
 // Отправка лога TX/RX пакетов в окно терминала
 function logSerialTraffic(direction, buffer, note = '') {
   if (!mainWindow || mainWindow.isDestroyed()) return;
@@ -32,12 +78,14 @@ function logSerialTraffic(direction, buffer, note = '') {
     .map((b) => b.toString(16).toUpperCase().padStart(2, '0'))
     .join(' ');
 
+  const resolvedNote = note || describePacket(direction, buffer);
+
   mainWindow.webContents.send('serial-log', {
     time: timeStr,
     direction, // 'TX' или 'RX'
     length: buffer.length,
     hex,
-    note
+    note:resolvedNote
   });
 }
 
@@ -258,6 +306,28 @@ ipcMain.handle('save-bin', async (_event, settings) => {
 
     await fs.writeFile(filePath, binBuffer);
     return { success: true, filePath, byteLength: binBuffer.length };
+  } catch (err) {
+    return { success: false, error: err.message };
+  }
+});
+
+ipcMain.handle('save-log', async (_event, text) => {
+  try {
+    const win = BrowserWindow.getFocusedWindow() || mainWindow;
+    const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
+
+    const { filePath, canceled } = await dialog.showSaveDialog(win, {
+      title: 'Сохранить лог TX/RX',
+      defaultPath: `ecu_log_${stamp}.txt`,
+      filters: [{ name: 'Text Files', extensions: ['txt'] }]
+    });
+
+    if (canceled || !filePath) {
+      return { success: false, canceled: true };
+    }
+
+    await fs.writeFile(filePath, text, 'utf-8');
+    return { success: true, filePath };
   } catch (err) {
     return { success: false, error: err.message };
   }
