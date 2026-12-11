@@ -59,16 +59,6 @@
       transition: background-color 0.2s, color 0.2s;
     }
 
-    /* Шапка приложения */
-    .app-header {
-      display: flex;
-      justify-content: space-between;
-      align-items: center;
-      margin-bottom: 12px;
-      flex-shrink: 0;
-    }
-    .title-block { display: flex; align-items: center; gap: 12px; }
-    .title-block h2 { margin: 0; font-size: 19px; font-weight: 700; letter-spacing: 0.2px; }
     .proto-tag {
       font-family: monospace;
       font-size: 11.5px;
@@ -79,8 +69,6 @@
       border: 1px solid rgba(56, 189, 248, 0.3);
       font-weight: 600;
     }
-
-    .header-right { display: flex; align-items: center; gap: 12px; }
 
     /* Неоновый монитор связи с бегущим импульсом */
     .neon-scope {
@@ -167,51 +155,17 @@
       text-shadow: 0 0 8px rgba(0, 245, 212, 0.6);
     }
 
-        /* Единая компактная панель: COM-порт + Автомобиль + Добавление PID */
-    .top-unified-bar {
-      display: flex;
-      justify-content: space-between;
-      align-items: flex-end;
-      flex-wrap: wrap;
-      gap: 10px 14px;
-      background: var(--bg-panel);
-      padding: 10px 14px;
-      border: 1px solid var(--border-color);
-      border-radius: 10px;
-      margin-bottom: 10px;
-      box-shadow: var(--shadow-card);
-      flex-shrink: 0;
-    }
-
-    .bar-divider {
-      width: 1px;
-      align-self: stretch;
-      background-color: var(--border-color);
-      margin: 2px 0;
-    }
-
     .vehicle-hex-preview {
-      background-color: var(--bg-badge);
-      border: 1px solid var(--border-color);
-      border-radius: 6px;
-      padding: 7px 10px;
-      font-family: monospace;
-      font-size: 11.5px;
-      color: var(--accent-cyan);
-      font-weight: 600;
-      white-space: nowrap;
-    }
-
-    .vehicle-hex-preview {
-      background-color: var(--bg-badge);
-      border: 1px solid var(--border-color);
-      border-radius: 6px;
-      padding: 7px 12px;
-      font-family: monospace;
-      font-size: 12.5px;
-      color: var(--accent-cyan);
-      font-weight: 600;
-    }
+  background-color: var(--bg-badge);
+  border: 1px solid var(--border-color);
+  border-radius: 6px;
+  padding: 7px 10px;
+  font-family: monospace;
+  font-size: 12px;
+  color: var(--accent-cyan);
+  font-weight: 600;
+  white-space: nowrap;
+}
 
     .bar-section { display: flex; gap: 10px; align-items: flex-end; flex-wrap: wrap; }
     .conn-group { display: flex; flex-direction: column; gap: 5px; }
@@ -331,7 +285,7 @@
 
     /* Строка с инпутом и плашкой результата растягивается на всю ширину карточки */
     .pid-card input[type="number"] {
-      width: 84px;
+      width: 82px;
       height: 30px;
       padding: 4px 8px;
       font-size: 13px;
@@ -387,12 +341,6 @@
     }
 
     .input-group { display: flex; align-items: center; gap: 8px; }
-    input[type="number"] {
-      width: 125px;
-      font-family: monospace;
-      font-size: 14px;
-      font-weight: 700;
-    }
     input.invalid {
       border-color: var(--accent-red) !important;
       background-color: rgba(239, 68, 68, 0.12);
@@ -891,33 +839,25 @@
       </div>
     </div>
   </div>
-   <!-- Модальное окно подтверждения действия -->
-<div id="confirmModal" class="modal-backdrop"
-  style="position: fixed; inset: 0; background: rgba(0, 0, 0, 0.72); align-items: center; justify-content: center; z-index: 1100;">
-  <div class="modal-dialog"
-    style="width: 100%; max-width: 440px; background: #16181d; color: #f3f4f6; border: 1px solid #2d3139; border-radius: 12px; box-shadow: 0 20px 45px rgba(0, 0, 0, 0.7); overflow: hidden;">
-    <div class="modal-header"
-      style="display: flex; align-items: center; justify-content: space-between; padding: 14px 20px; border-bottom: 1px solid #262930;">
-      <h3 id="confirmModalTitle" style="margin: 0; font-size: 16px; font-weight: 600;">Подтверждение удаления</h3>
-      <button type="button" id="closeConfirmModalBtn" class="modal-close-btn" title="Закрыть"
-        style="background: #232730; border: 1px solid #323742; color: #9ca3af; border-radius: 6px; width: 28px; height: 28px; cursor: pointer;">×</button>
-    </div>
-    <div class="modal-body" style="padding: 18px 20px; line-height: 1.5; color: #d1d5db;">
-      <p id="confirmModalMessage" style="margin: 0;"></p>
-    </div>
-    <div class="modal-footer"
-      style="display: flex; justify-content: flex-end; gap: 10px; padding: 12px 20px; background: #121418; border-top: 1px solid #262930;">
-      <button type="button" id="cancelConfirmModalBtn" class="secondary-btn"
-        style="padding: 8px 16px; border-radius: 6px; border: 1px solid #374151; background: #1f2937; color: #f3f4f6; font-weight: 600; cursor: pointer;">
-        Отмена
-      </button>
-      <button type="button" id="okConfirmModalBtn"
-        style="padding: 8px 16px; border-radius: 6px; border: 1px solid #dc2626; background: #dc2626; color: #ffffff; font-weight: 600; cursor: pointer;">
-        🗑 Удалить
-      </button>
+  <!-- Модальное окно подтверждения действия -->
+  <div id="confirmModal" class="modal-backdrop" style="z-index: 1100;">
+    <div class="modal-box" style="max-width: 440px;">
+      <div class="modal-header">
+        <h3 id="confirmModalTitle">Подтверждение удаления</h3>
+        <button type="button" id="closeConfirmModalBtn" title="Закрыть">✕</button>
+      </div>
+      <div class="modal-body" style="font-family: inherit;">
+        <p id="confirmModalMessage" style="margin: 0;"></p>
+      </div>
+      <div class="modal-footer">
+        <button type="button" id="cancelConfirmModalBtn">Отмена</button>
+        <button type="button" id="okConfirmModalBtn"
+          style="border-color: var(--accent-red); background: var(--accent-red); color: #ffffff;">
+          🗑 Удалить
+        </button>
+      </div>
     </div>
   </div>
-</div>
 
   <script src="pids.js"></script>
   <script src="vehicles.js"></script>
