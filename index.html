@@ -567,6 +567,43 @@
     .log-hex { color: #f8fafc; }
     .log-note { color: #f59e0b; margin-left: 8px; font-style: italic; }
 
+      /* Верхняя граница для перетаскивания мышью */
+    .log-resizer {
+    height: 7px;
+    margin-top: -3px;
+    cursor: ns-resize;
+    position: relative;
+    z-index: 10;
+    flex-shrink: 0;
+    border-top: 2px solid transparent;
+    transition: border-color 0.15s ease, background-color 0.15s ease;
+    }
+
+    .log-resizer:hover,
+    .log-resizer.dragging {
+    border-top-color: #3b82f6;
+    background: rgba(59, 130, 246, 0.12);
+    }
+
+    /* Фиксируем развёрнутый монитор внизу экрана, чтобы он тянулся строго вверх */
+    #logDrawer.expanded {
+    position: fixed;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    z-index: 900;
+    display: flex;
+    flex-direction: column;
+    height: 280px; /* стартовая высота при открытии кнопкой */
+    box-shadow: 0 -8px 24px rgba(0, 0, 0, 0.35);
+    }
+
+    #logDrawer.expanded #logConsole {
+    flex: 1 1 auto;
+    height: auto !important;
+    max-height: none !important;
+    }
+
   </style>
 </head>
 <body>
@@ -663,6 +700,7 @@
     <div id="status">Не подключено. Выберите порт и нажмите «Подключиться»</div>
     <!-- Выдвижной монитор TX/RX -->
     <div id="logDrawer" class="log-drawer">
+      <div id="logResizer" class="log-resizer" title="Потяните вверх или вниз, чтобы изменить высоту панели"></div>
       <div class="log-toolbar">
         <div class="log-toolbar-left">
           <button id="toggleLogBtn" type="button" class="log-btn-sm">📟 Монитор TX/RX (Развернуть)</button>
