@@ -76,13 +76,26 @@ function populateModelsForMake(makeCode, preferredModel = null) {
   const vehicle = VEHICLES.find((v) => v.code === makeCode) || VEHICLES[0];
   modelSelect.innerHTML = '';
 
+  const targetNorm = preferredModel ? preferredModel.trim().toLowerCase() : null;
+
   vehicle.models.forEach((modelName) => {
     const opt = document.createElement('option');
     opt.value = modelName;
     opt.textContent = modelName;
-    if (preferredModel && modelName === preferredModel) {
-      opt.selected = true;
+
+    if (targetNorm) {
+      const fullNorm = modelName.trim().toLowerCase();
+      const ascii8Norm = encodeModelAscii8(modelName).trim().toLowerCase();
+
+      if (
+        fullNorm === targetNorm ||
+        ascii8Norm === targetNorm ||
+        fullNorm.endsWith(targetNorm)
+      ) {
+        opt.selected = true;
+      }
     }
+
     modelSelect.appendChild(opt);
   });
 
@@ -363,11 +376,17 @@ function validateAndCollectSettings() {
 
 // Загрузка конфигурации из JSON (поддерживает и новый формат с vehicle, и старый)
 function applySettings(loadedData) {
+  console.log('[applySettings] loadedData:', loadedData); // для быстрой проверки в DevTools
+
   if (loadedData.vehicle && loadedData.vehicle.makeCode !== undefined) {
     const code = Number(loadedData.vehicle.makeCode);
     const exists = VEHICLES.some((v) => v.code === code);
     if (exists) {
-      makeSelect.value = code;
+      makeSelect.value = String(code);
+      // На случай если value не сработал — выставляем selected вручную
+      Array.from(makeSelect.options).forEach((opt) => {
+        opt.selected = Number(opt.value) === code;
+      });
       populateModelsForMake(code, loadedData.vehicle.model);
     }
   }
@@ -375,14 +394,25 @@ function applySettings(loadedData) {
   const pidSource = loadedData.pids ? loadedData.pids : loadedData;
   const newMap = new Map();
 
+  // Создаём нормализованную карту по числовому номеру PID (поддерживает и item.key, и "pid = 0xXX", и "0xXX")
+  const parsedByNum = new Map();
+  for (const [rawKey, val] of Object.entries(pidSource)) {
+    const match = String(rawKey).match(/0x([0-9a-fA-F]+)/);
+    if (match) {
+      parsedByNum.set(parseInt(match[1], 16), val);
+    }
+  }
+
   for (const item of ALL_PIDS) {
     if (pidSource[item.key] !== undefined) {
       newMap.set(item.pid, pidSource[item.key]);
+    } else if (parsedByNum.has(item.pid)) {
+      newMap.set(item.pid, parsedByNum.get(item.pid));
     }
   }
 
   if (newMap.size === 0) {
-    throw new Error('В выбранном JSON-файле не найдено ни одного известного PID из Service 01');
+    throw new Error('В выбранном файле не найдено ни одного известного PID из Service 01');
   }
 
   activeValues.clear();

@@ -697,6 +697,9 @@ ipcMain.handle('download-ecu-slot', async (_event, slotIndex) => {
     for (let expectedIdx = 0; expectedIdx < totalPackets; expectedIdx++) {
       // Отправляем ACK (на первой итерации — подтверждение заголовка, далее — подтверждение предыдущего пакета)
       const frame = await sendAndReceiveExact(activePort, okAck, frameSize, 2000);
+      if (frame[0] !== 0xAA) {
+        throw new Error(`Неверный стартовый байт кадра: 0x${frame[0].toString(16).toUpperCase()}`);
+      }
 
       const rxIdx = frame.readUInt16BE(1);
       if (rxIdx !== expectedIdx) {
@@ -788,19 +791,25 @@ function parseBinaryPayload(buf) {
 
   for (let i = 0; i < pidCount; i++) {
     if (offset + 3 > buf.length) {
-      throw new Error(`Неожиданный конец файла при чтении PID #${i + 1}`);
+      throw new Error(`Неожиданный конец файла на PID #${i + 1} из ${pidCount} (offset=${offset}, size=${buf.length})`);
     }
 
     const pidNum = buf.readUInt16BE(offset);
     const dataLen = buf.readUInt8(offset + 2);
     offset += 3;
 
+    if (dataLen < 1 || dataLen > 6) {
+      const pidHex = '0x' + pidNum.toString(16).toUpperCase().padStart(4, '0');
+      throw new Error(
+        `Некорректная длина (${dataLen} Б) для PID ${pidHex} (запись #${i + 1}/${pidCount}, offset=${offset - 3}, fileSize=${buf.length})`
+      );
+    }
+
     if (offset + dataLen > buf.length) {
       throw new Error(`Недостаточно данных для PID 0x${pidNum.toString(16).toUpperCase()}`);
     }
 
-    // Читаем числовое значение (1..6 байт Big-Endian)
-    const val = dataLen <= 6 ? buf.readUIntBE(offset, dataLen) : 0;
+    const val = buf.readUIntBE(offset, dataLen);
     offset += dataLen;
 
     const pidHex = '0x' + pidNum.toString(16).toUpperCase().padStart(2, '0');
