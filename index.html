@@ -708,26 +708,33 @@
       </div>
     </div>
   </div>
-    <!-- Модальное окно подтверждения действия (в стиле приложения) -->
-  <div id="confirmModal" class="modal-backdrop" style="z-index: 1100;">
-    <div class="modal-dialog" style="max-width: 440px;">
-      <div class="modal-header">
-        <h3 id="confirmModalTitle" style="margin: 0; font-size: 16px;">Подтверждение удаления</h3>
-        <button type="button" id="closeConfirmModalBtn" class="modal-close-btn" title="Закрыть">×</button>
-      </div>
-      <div class="modal-body" style="padding: 18px 20px; line-height: 1.5;">
-        <p id="confirmModalMessage" style="margin: 0;"></p>
-      </div>
-      <div class="modal-footer" style="display: flex; justify-content: flex-end; gap: 10px; padding: 12px 20px;">
-        <button type="button" id="cancelConfirmModalBtn" class="secondary-btn">Отмена</button>
-        <button type="button" id="okConfirmModalBtn"
-          style="padding: 8px 16px; border-radius: 6px; border: 1px solid #dc2626; background: #dc2626; color: #ffffff; font-weight: 600; cursor: pointer;">
-          🗑 Удалить
-        </button>
-      </div>
+   <!-- Модальное окно подтверждения действия -->
+<div id="confirmModal" class="modal-backdrop"
+  style="position: fixed; inset: 0; background: rgba(0, 0, 0, 0.72); align-items: center; justify-content: center; z-index: 1100;">
+  <div class="modal-dialog"
+    style="width: 100%; max-width: 440px; background: #16181d; color: #f3f4f6; border: 1px solid #2d3139; border-radius: 12px; box-shadow: 0 20px 45px rgba(0, 0, 0, 0.7); overflow: hidden;">
+    <div class="modal-header"
+      style="display: flex; align-items: center; justify-content: space-between; padding: 14px 20px; border-bottom: 1px solid #262930;">
+      <h3 id="confirmModalTitle" style="margin: 0; font-size: 16px; font-weight: 600;">Подтверждение удаления</h3>
+      <button type="button" id="closeConfirmModalBtn" class="modal-close-btn" title="Закрыть"
+        style="background: #232730; border: 1px solid #323742; color: #9ca3af; border-radius: 6px; width: 28px; height: 28px; cursor: pointer;">×</button>
+    </div>
+    <div class="modal-body" style="padding: 18px 20px; line-height: 1.5; color: #d1d5db;">
+      <p id="confirmModalMessage" style="margin: 0;"></p>
+    </div>
+    <div class="modal-footer"
+      style="display: flex; justify-content: flex-end; gap: 10px; padding: 12px 20px; background: #121418; border-top: 1px solid #262930;">
+      <button type="button" id="cancelConfirmModalBtn" class="secondary-btn"
+        style="padding: 8px 16px; border-radius: 6px; border: 1px solid #374151; background: #1f2937; color: #f3f4f6; font-weight: 600; cursor: pointer;">
+        Отмена
+      </button>
+      <button type="button" id="okConfirmModalBtn"
+        style="padding: 8px 16px; border-radius: 6px; border: 1px solid #dc2626; background: #dc2626; color: #ffffff; font-weight: 600; cursor: pointer;">
+        🗑 Удалить
+      </button>
     </div>
   </div>
-
+</div>
 
   <script src="pids.js"></script>
   <script src="vehicles.js"></script>
