@@ -276,20 +276,22 @@ function renderPidCards() {
     card.className = 'pid-card';
 
     card.innerHTML = `
-      <div class="card-header">
-        <div class="card-title-wrap">
-          <div class="card-badges">
-            <span class="pid-hex-tag">${item.hex}</span>
-            <span class="pid-bits-tag">${item.bits} BIT</span>
-            <span class="pid-name">${item.name}</span>
+      <div class="card-header" style="display: flex; align-items: flex-start; justify-content: space-between; gap: 6px;">
+        <div class="card-title-wrap" style="min-width: 0; flex: 1;">
+          <div class="card-badges" style="display: flex; align-items: center; gap: 5px; flex-wrap: nowrap;">
+            <span class="pid-hex-tag" style="flex-shrink: 0;">${item.hex}</span>
+            <span class="pid-bits-tag" style="flex-shrink: 0;">${item.bits}B</span>
+            <span class="pid-name" title="${item.name}" style="white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: 13px;">${item.name}</span>
           </div>
-          <span class="hint">Диапазон: ${item.min}..${item.max} • ${item.formulaHint}</span>
+          <div class="hint" title="Диапазон: ${item.min}..${item.max} • ${item.formulaHint}" style="font-size: 11px; margin-top: 3px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">
+            ${item.min}..${item.max} • ${item.formulaHint}
+          </div>
         </div>
-        <button type="button" class="remove-btn" data-pid="${item.pid}" title="Убрать PID">×</button>
+        <button type="button" class="remove-btn" data-pid="${item.pid}" title="Убрать PID" style="padding: 2px 7px; font-size: 13px; line-height: 1; flex-shrink: 0;">×</button>
       </div>
-      <div class="input-group">
-        <input type="number" id="input_${item.pid}" min="${item.min}" max="${item.max}" step="1" value="${currentVal}">
-        <span id="phys_${item.pid}" class="phys-badge"></span>
+      <div class="input-group" style="display: flex; align-items: center; gap: 8px; margin-top: 6px;">
+        <input type="number" id="input_${item.pid}" min="${item.min}" max="${item.max}" step="1" value="${currentVal}" style="width: 82px; height: 30px; padding: 3px 8px; flex-shrink: 0;">
+        <span id="phys_${item.pid}" class="phys-badge" style="flex: 1; height: 30px; display: inline-flex; align-items: center; justify-content: center; font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;"></span>
       </div>
     `;
 
