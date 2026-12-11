@@ -436,10 +436,25 @@ async function loadPorts() {
   try {
     const ports = await window.api.getPorts();
     portSelect.innerHTML = '';
-    ports.forEach(p => {
+
+    ports.forEach((p) => {
       const opt = document.createElement('option');
       opt.value = p.path;
-      opt.textContent = p.friendlyName;
+
+      // Формируем короткое и эстетичное отображаемое имя
+      let shortLabel = p.friendlyName || p.path;
+      if (p.isEcuEmulator) {
+        shortLabel = `ECU Emulator HW (${p.path})`;
+        opt.selected = true; // Автоматически выбираем наш ЭБУ, если он подключён
+      } else {
+        // Убираем длинную стандартную приписку Windows, если это другой USB-UART
+        shortLabel = shortLabel
+          .replace(/Устройство с последовательным интерфейсом USB/i, 'USB Serial')
+          .replace(/USB Serial Port/i, 'USB Serial');
+      }
+
+      opt.textContent = shortLabel;
+      opt.title = p.friendlyName || p.path; // Полное имя Windows оставляем во всплывающей подсказке
       portSelect.appendChild(opt);
     });
   } catch (err) {

@@ -107,8 +107,23 @@ app.on('before-quit', () => {
 // Получение списка COM-портов
 ipcMain.handle('get-ports', async () => {
   const ports = await SerialPort.list();
-  return ports.map(p => ({ path: p.path, friendlyName: p.friendlyName || p.path }));
+  return ports.map((p) => {
+    // Проверяем, является ли устройство нашим STM32 (VID 0483) или содержит наше имя в описании
+    const rawInfo = `${p.friendlyName || ''} ${p.manufacturer || ''} ${p.pnpId || ''}`.toLowerCase();
+    const isStm32Ecu =
+      (p.vendorId && p.vendorId.toLowerCase() === '0483') ||
+      rawInfo.includes('ecu emulator') ||
+      rawInfo.includes('stm');
+
+    return {
+      path: p.path,
+      friendlyName: p.friendlyName || p.path,
+      manufacturer: p.manufacturer || '',
+      isEcuEmulator: isStm32Ecu
+    };
+  });
 });
+
 
 // Вспомогательная функция: отправка пакета и ожидание 3-байтового ответа формата [0xAA, status, 0x06]
 function sendCommandAndWaitResponse(port, txPacket, timeoutMs = 1500) {
