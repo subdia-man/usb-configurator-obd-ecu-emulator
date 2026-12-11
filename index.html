@@ -249,18 +249,38 @@
     button:active:not(:disabled) { transform: translateY(1px); }
     button:disabled { opacity: 0.45; cursor: not-allowed; }
 
-    #connectBtn {
-      background-color: var(--accent-green);
-      color: #ffffff;
-      border: none;
+        #connectBtn {
+      background: rgba(56, 189, 248, 0.14);
+      color: var(--accent-cyan);
+      border: 1px solid rgba(56, 189, 248, 0.55);
+      box-shadow: 0 0 10px rgba(56, 189, 248, 0.15);
       min-width: 114px;
       padding-left: 12px;
       padding-right: 12px;
       justify-content: center;
+      transition: background-color 0.2s, box-shadow 0.2s, border-color 0.2s, color 0.2s;
     }
-    #connectBtn:hover:not(:disabled) { background-color: var(--accent-green-hover); }
-    #connectBtn.connected { background-color: var(--accent-red); }
-    #connectBtn.connected:hover:not(:disabled) { background-color: var(--accent-red-hover); }
+
+    #connectBtn:hover:not(:disabled) {
+      background: rgba(56, 189, 248, 0.25);
+      border-color: var(--accent-cyan);
+      box-shadow: 0 0 14px rgba(56, 189, 248, 0.35);
+      color: #ffffff;
+    }
+
+    #connectBtn.connected {
+      background: rgba(239, 68, 68, 0.16);
+      color: #f87171;
+      border: 1px solid rgba(239, 68, 68, 0.55);
+      box-shadow: 0 0 10px rgba(239, 68, 68, 0.15);
+    }
+
+    #connectBtn.connected:hover:not(:disabled) {
+      background: rgba(239, 68, 68, 0.28);
+      border-color: var(--accent-red);
+      box-shadow: 0 0 14px rgba(239, 68, 68, 0.35);
+      color: #ffffff;
+    }
 
     #addPidBtn {
       background-color: rgba(59, 130, 246, 0.15);
