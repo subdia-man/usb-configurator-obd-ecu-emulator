@@ -834,15 +834,84 @@ const MAX_SAVED_LOG_LINES = 5000;
 const logHistory = [];
 let activeUidHex = null;
 
+const logResizer = document.getElementById('logResizer');
+let savedLogDrawerHeight = null;
+
+function syncBodyPaddingForLogDrawer() {
+  if (logDrawer.classList.contains('expanded')) {
+    const h = logDrawer.getBoundingClientRect().height;
+    document.body.style.paddingBottom = `${Math.ceil(h) + 16}px`;
+  } else {
+    document.body.style.paddingBottom = '';
+  }
+}
+
 toggleLogBtn.addEventListener('click', () => {
   const isExpanded = logDrawer.classList.toggle('expanded');
   toggleLogBtn.textContent = isExpanded
     ? '📟 Монитор TX/RX (Свернуть)'
     : '📟 Монитор TX/RX (Развернуть)';
-  if (isExpanded && autoScrollLog.checked) {
-    logConsole.scrollTop = logConsole.scrollHeight;
+
+  if (isExpanded) {
+    if (savedLogDrawerHeight) {
+      logDrawer.style.height = `${savedLogDrawerHeight}px`;
+    }
+    if (autoScrollLog.checked) {
+      logConsole.scrollTop = logConsole.scrollHeight;
+    }
+  } else {
+    logDrawer.style.height = '';
   }
+
+  syncBodyPaddingForLogDrawer();
 });
+
+if (logResizer) {
+  let isResizingLog = false;
+  let startY = 0;
+  let startHeight = 0;
+
+  logResizer.addEventListener('mousedown', (e) => {
+    e.preventDefault();
+    isResizingLog = true;
+    startY = e.clientY;
+
+    if (!logDrawer.classList.contains('expanded')) {
+      logDrawer.classList.add('expanded');
+      toggleLogBtn.textContent = '📟 Монитор TX/RX (Свернуть)';
+    }
+
+    startHeight = logDrawer.getBoundingClientRect().height;
+    logResizer.classList.add('dragging');
+    document.body.style.cursor = 'ns-resize';
+    document.body.style.userSelect = 'none';
+  });
+
+  document.addEventListener('mousemove', (e) => {
+    if (!isResizingLog) return;
+
+    const deltaY = startY - e.clientY;
+    const minHeight = 140;
+    const maxHeight = Math.max(240, window.innerHeight - 100);
+    const newHeight = Math.min(maxHeight, Math.max(minHeight, startHeight + deltaY));
+
+    logDrawer.style.height = `${newHeight}px`;
+    savedLogDrawerHeight = newHeight;
+    syncBodyPaddingForLogDrawer();
+
+    if (autoScrollLog.checked) {
+      logConsole.scrollTop = logConsole.scrollHeight;
+    }
+  });
+
+  document.addEventListener('mouseup', () => {
+    if (!isResizingLog) return;
+    isResizingLog = false;
+    logResizer.classList.remove('dragging');
+    document.body.style.cursor = '';
+    document.body.style.userSelect = '';
+  });
+}
 
 clearLogBtn.addEventListener('click', () => {
   logConsole.innerHTML = '';
