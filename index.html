@@ -758,16 +758,40 @@
         </div>
       </div>
 
-      <div class="bar-section">
-        <div class="conn-group">
-          <label for="addPidSelect">Добавить параметр</label>
-          <div class="conn-controls">
-            <select id="addPidSelect" style="max-width: 230px;"></select>
-            <button type="button" id="addPidBtn">+ Добавить</button>
-            <button type="button" id="resetPidsBtn" title="Сбросить набор PID">Сбросить</button>
-          </div>
-        </div>
+      <!-- Секция Service 01 (Сворачиваемая) -->
+  <details class="service-accordion" id="service01Accordion" open style="margin-bottom: 14px; border: 1px solid var(--border-color, #2a3241); border-radius: 10px; background: var(--card-bg, rgba(255,255,255,0.02));">
+    <summary style="padding: 12px 16px; cursor: pointer; font-weight: 700; display: flex; align-items: center; justify-content: space-between; user-select: none;">
+      <span>⚡ Service 01 — Текущие параметры (Live Data PIDs)</span>
+      <span id="pidCounter" style="font-size: 12px; opacity: 0.85;">Активно PID: 12</span>
+    </summary>
+    <div style="padding: 0 16px 16px 16px; border-top: 1px solid var(--border-color, #2a3241);">
+      <div style="display: flex; align-items: center; gap: 8px; margin-top: 12px; margin-bottom: 12px; flex-wrap: wrap;">
+        <label for="addPidSelect" style="font-size: 13px; font-weight: 600;">Добавить параметр:</label>
+        <select id="addPidSelect" style="flex: 1; min-width: 220px;"></select>
+        <button type="button" id="addPidBtn">+ Добавить</button>
+        <button type="button" id="resetPidsBtn">Сбросить</button>
       </div>
+      <div id="pidGrid" class="pid-grid"></div>
+    </div>
+  </details>
+
+  <!-- Секция Service 03 — Коды неисправностей DTC (Сворачиваемая) -->
+  <details class="service-accordion" id="service03Accordion" style="margin-bottom: 16px; border: 1px solid var(--border-color, #2a3241); border-radius: 10px; background: var(--card-bg, rgba(255,255,255,0.02));">
+    <summary style="padding: 12px 16px; cursor: pointer; font-weight: 700; display: flex; align-items: center; justify-content: space-between; user-select: none;">
+      <span>⚠️ Service 03 — Коды неисправностей (DTC, макс. 16)</span>
+      <span id="dtcCounter" style="font-size: 12px; opacity: 0.85;">Ошибок DTC: 0 / 16</span>
+    </summary>
+    <div style="padding: 0 16px 16px 16px; border-top: 1px solid var(--border-color, #2a3241);">
+      <div style="display: flex; align-items: center; gap: 8px; margin-top: 12px; margin-bottom: 12px; flex-wrap: wrap;">
+        <select id="presetDtcSelect" style="flex: 2; min-width: 240px;"></select>
+        <button type="button" id="addPresetDtcBtn">+ Из списка</button>
+        <input type="text" id="customDtcInput" maxlength="5" placeholder="Код (напр. P0300)" style="width: 145px; text-transform: uppercase; font-family: monospace;">
+        <button type="button" id="addCustomDtcBtn">+ Ввести код</button>
+        <button type="button" id="clearDtcsBtn" style="border-color: #dc2626; color: #ef4444;">Очистить все</button>
+      </div>
+      <div id="dtcList" style="display: flex; flex-wrap: wrap; gap: 8px;"></div>
+    </div>
+  </details>
     </div>
   </div>
 
