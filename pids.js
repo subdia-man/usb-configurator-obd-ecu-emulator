@@ -406,7 +406,7 @@ bytes: 1,
 defaultValue: 1,
 defaultVisible: false,
 formulaHint: '1 = Бензин, 4 = Дизель',
-formatPhysical: (raw) => (raw === 1 ? 'Gasoline' : raw === 4 ? 'Diesel' : Type `${raw}`)
+formatPhysical: (raw) => (raw === 1 ? 'Gasoline' : raw === 4 ? 'Diesel' : `Type ${raw}`)
 },
 {
 pid: 0x52,
@@ -498,21 +498,72 @@ defaultVisible: false,
 formulaHint: '(A·2²⁴ + B·2¹⁶ + C·2⁸ + D) / 10 км',
 formatPhysical: (raw) => `${(raw / 10).toFixed(1)} км`
 }
-].map((item) => {
-const hex = '0x' + item.pid.toString(16).toUpperCase().padStart(2, '0');
-const max = item.bytes === 1 ? 255 : item.bytes === 2 ? 65535 : 4294967295;
-return {
-...item,
-hex,
-key: pid = `${hex}`,
-bits: item.bytes * 8,
-min: 0,
-max
-};
+]
+// Вспомогательная таблица для чисто битовых/кодовых PID, где удобнее вводить сырое целое число
+const BITMASK_PIDS = new Set([0x03, 0x12, 0x13, 0x1C, 0x1E, 0x51]);
+
+function extractNumericFromFormatted(str) {
+  const m = String(str).match(/[-+]?\d+(?:\.\d+)?/);
+  return m ? parseFloat(m[0]) : NaN;
+}
+
+const PROCESSED_PIDS = SERVICE_01_PIDS.map((item) => {
+  const hex = '0x' + item.pid.toString(16).toUpperCase().padStart(2, '0');
+  const max = item.bytes === 1 ? 255 : item.bytes === 2 ? 65535 : 4294967295;
+  const isBitmask = BITMASK_PIDS.has(item.pid);
+
+  // Извлекаем единицу измерения из строки formatPhysical(defaultValue)
+  const sampleStr = item.formatPhysical(item.defaultValue);
+  const unitMatch = sampleStr.replace(/[-+]?\d+(?:\.\d+)?/, '').trim();
+  const unit = isBitmask ? 'raw' : (unitMatch || '');
+
+  // Определяем точность (шаг) по количеству знаков после точки в formatPhysical
+  const decMatch = sampleStr.match(/\.(\d+)/);
+  const decimals = isBitmask ? 0 : (decMatch ? decMatch[1].length : 0);
+  const physStep = decimals === 0 ? 1 : Number((1 / Math.pow(10, decimals)).toFixed(decimals));
+
+  // Линейная калибровка по двум точкам (raw = 0 и raw = max)
+  const p0 = isBitmask ? 0 : extractNumericFromFormatted(item.formatPhysical(0));
+  const pMax = isBitmask ? max : extractNumericFromFormatted(item.formatPhysical(max));
+  const slope = (pMax - p0) / max;
+
+  const rawToPhys = (raw) => {
+    if (isBitmask || !Number.isFinite(slope)) return Number(raw);
+    const val = p0 + Number(raw) * slope;
+    return Number(val.toFixed(decimals));
+  };
+
+  const physToRaw = (phys) => {
+    if (isBitmask || !Number.isFinite(slope) || slope === 0) {
+      return Math.min(max, Math.max(0, Math.round(Number(phys))));
+    }
+    const raw = Math.round((Number(phys) - p0) / slope);
+    return Math.min(max, Math.max(0, raw));
+  };
+
+  const physMin = isBitmask ? 0 : Number(Math.min(p0, pMax).toFixed(decimals));
+  const physMax = isBitmask ? max : Number(Math.max(p0, pMax).toFixed(decimals));
+
+  return {
+    ...item,
+    hex,
+    key: `pid = ${hex}`,
+    bits: item.bytes * 8,
+    min: 0,
+    max,
+    unit,
+    decimals,
+    physStep,
+    physMin,
+    physMax,
+    rawToPhys,
+    physToRaw
+  };
 }).sort((a, b) => a.pid - b.pid);
+
 // Универсальный экспорт: работает и в Node.js (main.js), и в браузере (index.html)
 if (typeof module !== 'undefined' && module.exports) {
-module.exports = { SERVICE_01_PIDS };
+  module.exports = { SERVICE_01_PIDS: PROCESSED_PIDS };
 } else {
-window.SERVICE_01_PIDS = SERVICE_01_PIDS;
+  window.SERVICE_01_PIDS = PROCESSED_PIDS;
 }
