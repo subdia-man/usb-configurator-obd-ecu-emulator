@@ -396,17 +396,30 @@ ipcMain.handle('send-binary', async (_event, settings) => {
 // Сериализация конфигурации в бинарный буфер для микроконтроллера:
 // [0]      : Код марки (1 байт)
 // [1..8]   : Модель автомобиля в ASCII (8 байт, дополнена пробелами 0x20)
-// [9]      : Номер сервиса (1 байт, 0x01)
+// [9]      : Номер сервиса (1 байт, 0x01), Старший бит (|0x80) - динамический режим
 // [10]     : Количество PID в файле (1 байт)
 // [11...]  : Записи PID: [PID (2 байта BE), Длина (1 байт), Значение (N байт BE)]
+// Режимы динамической генерации значений PID:
+// 0 = Static (константа)
+// 1 = Sweep  (треугольник: Min -> Max -> Min)
+// 2 = Ramp   (пила: Min -> Max, сброс в Min)
+// 3 = Wave   (синусоида между Min и Max)
 function buildBinaryPayload(settings) {
   const pidSource = settings.pids ? settings.pids : settings;
+  const dynSource = settings.dynamic || {};
   const activeItems = SERVICE_01_PIDS.filter((item) => pidSource[item.key] !== undefined);
 
   if (activeItems.length > 255) {
     throw new Error('Количество PID в одном сервисе не может превышать 255');
   }
 
+  // Проверяем, есть ли хотя бы один активный динамический PID
+  const hasAnyDynamic = activeItems.some((item) => {
+    const d = dynSource[item.key];
+    return d && Number(d.mode) > 0;
+  });
+
+  const serviceByte = hasAnyDynamic ? 0x81 : 0x01;
   const chunks = [];
 
   // 1. Заголовок файла (11 байт)
@@ -416,37 +429,50 @@ function buildBinaryPayload(settings) {
 
   header.writeUInt8(makeCode & 0xFF, 0);        // Байт 0: Код марки
   header.write(modelAscii, 1, 8, 'ascii');      // Байты 1..8: Модель (8 байт ASCII с пробелами)
-  header.writeUInt8(0x01, 9);                   // Байт 9: Номер сервиса (0x01)
+  header.writeUInt8(serviceByte, 9);            // Байт 9: 0x01 (V1 Static) или 0x81 (V2 Dynamic)
   header.writeUInt8(activeItems.length, 10);    // Байт 10: Число PID (1 байт)
   chunks.push(header);
 
-  // 2. Записи активных PID по возрастанию
+  // 2. Записи активных PID
   for (const item of activeItems) {
     const rawVal = pidSource[item.key];
     const dataLen = item.bytes;
 
-    // 2 байта под номер PID + 1 байт под длину + dataLen байт под значение
-    const entry = Buffer.alloc(3 + dataLen);
-    entry.writeUInt16BE(item.pid & 0xFFFF, 0);  // Байты 0..1: Номер PID (uint16 BE)
-    entry.writeUInt8(dataLen & 0xFF, 2);        // Байт 2: Длина данных в байтах (uint8)
+    if (!hasAnyDynamic) {
+      // Формат V1 (Static): [PID(2Б), Len(1Б), Value(Len Б)]
+      const entry = Buffer.alloc(3 + dataLen);
+      entry.writeUInt16BE(item.pid & 0xFFFF, 0);
+      entry.writeUInt8(dataLen & 0xFF, 2);
 
-    if (Buffer.isBuffer(rawVal)) {
-      // Задел на будущее: если значение передано как массив байт (7, 11, 13, 41 байт и т.д.)
-      rawVal.copy(entry, 3, 0, dataLen);
+      if (Buffer.isBuffer(rawVal)) {
+        rawVal.copy(entry, 3, 0, dataLen);
+      } else {
+        entry.writeUIntBE(Number(rawVal) >>> 0, 3, dataLen);
+      }
+      chunks.push(entry);
     } else {
-      // Числовые значения (1, 2, 3 или 4 байта в Big-Endian)
-      const numVal = Number(rawVal) >>> 0;
-      entry.writeUIntBE(numVal, 3, dataLen);
-    }
+      // Формат V2 (Dynamic): [PID(2Б), Len(1Б), Mode(1Б), Min(Len Б), Max(Len Б), PeriodMs(2Б)]
+      const dyn = dynSource[item.key] || {};
+      const mode = Number(dyn.mode) || 0;
+      const minVal = mode === 0 ? (Number(rawVal) >>> 0) : (Number(dyn.min ?? rawVal) >>> 0);
+      const maxVal = mode === 0 ? minVal : (Number(dyn.max ?? rawVal) >>> 0);
+      const periodMs = mode === 0 ? 0 : Math.min(65535, Math.max(100, Number(dyn.periodMs) || 3000));
 
-    chunks.push(entry);
+      const entry = Buffer.alloc(6 + dataLen * 2);
+      entry.writeUInt16BE(item.pid & 0xFFFF, 0);
+      entry.writeUInt8(dataLen & 0xFF, 2);
+      entry.writeUInt8(mode & 0xFF, 3);
+      entry.writeUIntBE(minVal, 4, dataLen);
+      entry.writeUIntBE(maxVal, 4 + dataLen, dataLen);
+      entry.writeUInt16BE(periodMs & 0xFFFF, 4 + dataLen * 2);
+      chunks.push(entry);
+    }
   }
 
   return Buffer.concat(chunks);
 }
 
-
-// Передача файла по вашему протоколу:
+// Передача файла по протоколу:
 // 1. Стартовый пакет (8 байт): [0xAA, 0xCC, FileSize_Hi, FileSize_Lo, 0x40, TotalPackets_Hi, TotalPackets_Lo, 0x00]
 // 2. Ожидание ответа [0xAA, 0x00, 0x06]
 // 3. Цикл передачи пакетов (по 64 байта): [0xAA, PacketIdx_Hi, PacketIdx_Lo, ...60 байт данных..., 0x00]
@@ -786,7 +812,6 @@ ipcMain.handle('delete-ecu-slot', async (_event, slotIndex) => {
   }
 });
 
-// Десериализация принятого от МК бинарного файла обратно в объект настроек
 function parseBinaryPayload(buf) {
   if (buf.length < 11) {
     throw new Error(`Файл слишком короткий (${buf.length} байт), невозможно прочитать заголовок`);
@@ -797,16 +822,18 @@ function parseBinaryPayload(buf) {
   const serviceId = buf.readUInt8(9);
   const pidCount = buf.readUInt8(10);
 
-  if (serviceId !== 0x01) {
-    throw new Error(`Неподдерживаемый номер сервиса в файле: 0x${serviceId.toString(16).toUpperCase()} (ожидался 0x01)`);
+  if (serviceId !== 0x01 && serviceId !== 0x81) {
+    throw new Error(`Неподдерживаемый номер сервиса в файле: 0x${serviceId.toString(16).toUpperCase()}`);
   }
 
+  const isDynamicV2 = serviceId === 0x81;
   const pids = {};
+  const dynamic = {};
   let offset = 11;
 
   for (let i = 0; i < pidCount; i++) {
     if (offset + 3 > buf.length) {
-      throw new Error(`Неожиданный конец файла на PID #${i + 1} из ${pidCount} (offset=${offset}, size=${buf.length})`);
+      throw new Error(`Неожиданный конец файла на PID #${i + 1} из ${pidCount}`);
     }
 
     const pidNum = buf.readUInt16BE(offset);
@@ -814,25 +841,40 @@ function parseBinaryPayload(buf) {
     offset += 3;
 
     if (dataLen < 1 || dataLen > 6) {
-      const pidHex = '0x' + pidNum.toString(16).toUpperCase().padStart(4, '0');
-      throw new Error(
-        `Некорректная длина (${dataLen} Б) для PID ${pidHex} (запись #${i + 1}/${pidCount}, offset=${offset - 3}, fileSize=${buf.length})`
-      );
+      throw new Error(`Некорректная длина (${dataLen} Б) для PID 0x${pidNum.toString(16).toUpperCase()}`);
     }
-
-    if (offset + dataLen > buf.length) {
-      throw new Error(`Недостаточно данных для PID 0x${pidNum.toString(16).toUpperCase()}`);
-    }
-
-    const val = buf.readUIntBE(offset, dataLen);
-    offset += dataLen;
 
     const pidHex = '0x' + pidNum.toString(16).toUpperCase().padStart(2, '0');
-    pids[`pid = ${pidHex}`] = val;
+    const key = `pid = ${pidHex}`;
+
+    if (!isDynamicV2) {
+      if (offset + dataLen > buf.length) {
+        throw new Error(`Недостаточно данных для PID ${pidHex}`);
+      }
+      const val = buf.readUIntBE(offset, dataLen);
+      offset += dataLen;
+      pids[key] = val;
+    } else {
+      const recordTailLen = 1 + dataLen * 2 + 2; // Mode(1) + Min(dataLen) + Max(dataLen) + PeriodMs(2)
+      if (offset + recordTailLen > buf.length) {
+        throw new Error(`Недостаточно данных для динамического PID ${pidHex}`);
+      }
+      const mode = buf.readUInt8(offset);
+      const minVal = buf.readUIntBE(offset + 1, dataLen);
+      const maxVal = buf.readUIntBE(offset + 1 + dataLen, dataLen);
+      const periodMs = buf.readUInt16BE(offset + 1 + dataLen * 2);
+      offset += recordTailLen;
+
+      pids[key] = minVal;
+      if (mode > 0) {
+        dynamic[key] = { mode, min: minVal, max: maxVal, periodMs };
+      }
+    }
   }
 
   return {
     vehicle: { makeCode, model },
-    pids
+    pids,
+    dynamic
   };
 }
