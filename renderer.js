@@ -565,7 +565,8 @@ function validateAndCollectSettings() {
       model: modelSelect.value
     },
     pids,
-    dynamic
+    dynamic,
+    dtcs: [...activeDtcs]
   };
 }
 
@@ -628,6 +629,15 @@ function applySettings(loadedData) {
         }
       }
     }
+  }
+
+  activeDtcs.length = 0;
+  if (Array.isArray(loadedData.dtcs)) {
+    loadedData.dtcs.slice(0, MAX_DTCS).forEach((c) => activeDtcs.push(String(c).toUpperCase()));
+  }
+  renderDtcChips();
+  if (activeDtcs.length > 0 && document.getElementById('service03Accordion')) {
+    document.getElementById('service03Accordion').open = true;
   }
 
   renderPidCards();
@@ -825,6 +835,16 @@ previewBinBtn.addEventListener('click', async () => {
       }
     }
 
+      let dtcSectionHtml = '';
+    if (offset + 2 <= pidBytes.length && pidBytes[offset] === 0x03) {
+      const dtcCnt = pidBytes[offset + 1];
+      const dtcRecord = pidBytes.slice(offset, offset + 2 + dtcCnt * 2);
+      dtcSectionHtml = `
+        <div class="hex-section-title">3. Блок Service 03 — Коды ошибок DTC (${dtcCnt} шт.: [0x03, Count, DTC_BE...])</div>
+        <div class="hex-block">${toHexLine(dtcRecord)}</div>
+      `;
+    }
+
     hexModalBody.innerHTML = `
       <div class="hex-section-title">1. Заголовок файла (11 байт: Марка[1] + Модель[8] + Сервис[1] + Кол-во PID[1])</div>
       <div class="hex-block">${toHexLine(headerBytes)}</div>
@@ -832,7 +852,9 @@ previewBinBtn.addEventListener('click', async () => {
       <div class="hex-section-title">2. Записи PID (${parsedLines.length} шт. — по структуре [PID_Hi, PID_Lo, Len, Value...])</div>
       <div class="hex-block">${parsedLines.join('<br>')}</div>
 
-      <div class="hex-section-title">3. Полный сплошной дамп</div>
+      ${dtcSectionHtml}
+
+      <div class="hex-section-title">${dtcSectionHtml ? '4' : '3'}. Полный сплошной дамп</div>
       <div class="hex-block">${lastRawHexDump}</div>
     `;
 
@@ -1231,6 +1253,125 @@ window.api.onSerialLog((entry) => {
     saveLogBtn.disabled = false;
   }
 });
+
+const MAX_DTCS = 16;
+const activeDtcs = []; // Хранит строки вида "P0300", "P0171"
+
+const COMMON_DTCS = [
+  { code: 'P0300', desc: 'Случайные/множественные пропуски зажигания' },
+  { code: 'P0301', desc: 'Пропуски зажигания в цилиндре 1' },
+  { code: 'P0302', desc: 'Пропуски зажигания в цилиндре 2' },
+  { code: 'P0171', desc: 'Слишком бедная смесь (Банк 1)' },
+  { code: 'P0172', desc: 'Слишком богатая смесь (Банк 1)' },
+  { code: 'P0102', desc: 'Низкий уровень сигнала ДМРВ (MAF)' },
+  { code: 'P0113', desc: 'Высокий уровень сигнала датчика темп. впуска (IAT)' },
+  { code: 'P0118', desc: 'Высокий уровень сигнала датчика темп. ОЖ (ECT)' },
+  { code: 'P0122', desc: 'Низкий уровень сигнала ДПДЗ (TPS)' },
+  { code: 'P0134', desc: 'Нет активности датчика кислорода (Банк 1, Датчик 1)' },
+  { code: 'P0420', desc: 'Низкая эффективность катализатора (Банк 1)' },
+  { code: 'P0500', desc: 'Неисправность датчика скорости автомобиля (VSS)' },
+  { code: 'P0562', desc: 'Низкое напряжение бортовой сети' },
+  { code: 'P0606', desc: 'Неисправность процессора ЭБУ (ECM/PCM)' },
+  { code: 'C0034', desc: 'Датчик скорости правого переднего колеса (ABS)' },
+  { code: 'B1000', desc: 'Внутренняя неисправность блока управления кузовом (BCM)' },
+  { code: 'U0100', desc: 'Потеря связи с ЭБУ двигателя (ECM/PCM)' },
+  { code: 'U0121', desc: 'Потеря связи с блоком ABS' }
+];
+
+const presetDtcSelect = document.getElementById('presetDtcSelect');
+const addPresetDtcBtn = document.getElementById('addPresetDtcBtn');
+const customDtcInput = document.getElementById('customDtcInput');
+const addCustomDtcBtn = document.getElementById('addCustomDtcBtn');
+const clearDtcsBtn = document.getElementById('clearDtcsBtn');
+const dtcCounter = document.getElementById('dtcCounter');
+const dtcList = document.getElementById('dtcList');
+
+function initDtcSelector() {
+  if (!presetDtcSelect) return;
+  presetDtcSelect.innerHTML = '';
+  COMMON_DTCS.forEach((d) => {
+    const opt = document.createElement('option');
+    opt.value = d.code;
+    opt.textContent = `${d.code} — ${d.desc}`;
+    presetDtcSelect.appendChild(opt);
+  });
+}
+
+function addDtcCode(rawCode) {
+  const clean = String(rawCode || '').trim().toUpperCase();
+  if (!/^[PCBU][0-3][0-9A-F]{3}$/.test(clean)) {
+    setStatus(`Неверный формат DTC "${rawCode}". Используйте формат P0300, C0034, B1000, U0100`, 'error');
+    return;
+  }
+  if (activeDtcs.includes(clean)) {
+    setStatus(`Код ошибки ${clean} уже добавлен в профиль`, 'error');
+    return;
+  }
+  if (activeDtcs.length >= MAX_DTCS) {
+    setStatus(`Достигнут лимит ошибок DTC (${MAX_DTCS} шт.)`, 'error');
+    return;
+  }
+  activeDtcs.push(clean);
+  renderDtcChips();
+  setStatus(`Добавлен код неисправности ${clean}`);
+}
+
+function renderDtcChips() {
+  if (!dtcList || !dtcCounter) return;
+  dtcCounter.textContent = `Ошибок DTC: ${activeDtcs.length} / ${MAX_DTCS}`;
+  dtcList.innerHTML = '';
+
+  if (activeDtcs.length === 0) {
+    dtcList.innerHTML = `<span class="hint" style="font-size: 12px;">Нет активных кодов неисправностей (Service 03 вернёт 0 ошибок)</span>`;
+    return;
+  }
+
+  activeDtcs.forEach((code, idx) => {
+    const found = COMMON_DTCS.find((d) => d.code === code);
+    const chip = document.createElement('div');
+    chip.title = found ? found.desc : 'Пользовательский код DTC';
+    chip.style.cssText = 'display: inline-flex; align-items: center; gap: 6px; padding: 5px 10px; border-radius: 6px; border: 1px solid #ef4444; background: rgba(239, 68, 68, 0.12); font-family: monospace; font-weight: 700; font-size: 13px;';
+    chip.innerHTML = `
+      <span style="color: #ef4444;">${code}</span>
+      ${found ? `<span style="font-family: sans-serif; font-weight: 400; font-size: 11px; opacity: 0.85; max-width: 190px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">${found.desc}</span>` : ''}
+      <button type="button" style="border: none; background: transparent; color: #ef4444; font-weight: 700; cursor: pointer; padding: 0 2px; font-size: 14px;">×</button>
+    `;
+    chip.querySelector('button').addEventListener('click', () => {
+      activeDtcs.splice(idx, 1);
+      renderDtcChips();
+    });
+    dtcList.appendChild(chip);
+  });
+}
+
+if (addPresetDtcBtn) {
+  addPresetDtcBtn.addEventListener('click', () => addDtcCode(presetDtcSelect.value));
+}
+if (addCustomDtcBtn) {
+  addCustomDtcBtn.addEventListener('click', () => {
+    addDtcCode(customDtcInput.value);
+    customDtcInput.value = '';
+  });
+}
+if (customDtcInput) {
+  customDtcInput.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      addDtcCode(customDtcInput.value);
+      customDtcInput.value = '';
+    }
+  });
+}
+if (clearDtcsBtn) {
+  clearDtcsBtn.addEventListener('click', () => {
+    activeDtcs.length = 0;
+    renderDtcChips();
+    setStatus('Список ошибок DTC очищен');
+  });
+}
+
+initDtcSelector();
+renderDtcChips();
 
 refreshBtn.addEventListener('click', loadPorts);
 initVehicleSelectors();

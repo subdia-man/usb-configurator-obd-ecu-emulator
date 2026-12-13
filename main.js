@@ -469,6 +469,22 @@ function buildBinaryPayload(settings) {
     }
   }
 
+  // 3. Опциональный хвостовой блок Service 03 (коды ошибок DTC): [0x03, Count, DTC1_BE(2Б), ...]
+  const dtcList = Array.isArray(settings.dtcs) ? settings.dtcs : [];
+  if (dtcList.length > 0) {
+    if (dtcList.length > 16) {
+      throw new Error('Максимальное количество ошибок DTC в одном профиле — 16');
+    }
+    const dtcBuf = Buffer.alloc(2 + dtcList.length * 2);
+    dtcBuf.writeUInt8(0x03, 0);
+    dtcBuf.writeUInt8(dtcList.length, 1);
+    dtcList.forEach((codeStr, idx) => {
+      const word = encodeDtcToUint16(codeStr);
+      dtcBuf.writeUInt16BE(word, 2 + idx * 2);
+    });
+    chunks.push(dtcBuf);
+  }
+
   return Buffer.concat(chunks);
 }
 
@@ -872,9 +888,47 @@ function parseBinaryPayload(buf) {
     }
   }
 
+    // Проверяем наличие хвостового блока Service 03 (коды ошибок DTC)
+  const dtcs = [];
+  if (offset + 2 <= buf.length && buf.readUInt8(offset) === 0x03) {
+    const dtcCount = buf.readUInt8(offset + 1);
+    offset += 2;
+    for (let d = 0; d < dtcCount; d++) {
+      if (offset + 2 > buf.length) break;
+      const word = buf.readUInt16BE(offset);
+      offset += 2;
+      dtcs.push(decodeUint16ToDtc(word));
+    }
+  }
+
   return {
     vehicle: { makeCode, model },
     pids,
-    dynamic
+    dynamic,
+    dtcs
   };
+
+}
+
+// Кодирование строки DTC ("P0300", "C0121", "B1000", "U0100") в uint16 (SAE J2012)
+function encodeDtcToUint16(codeStr) {
+  const clean = String(codeStr || '').trim().toUpperCase();
+  const match = clean.match(/^([PCBU])([0-3])([0-9A-F]{3})$/);
+  if (!match) {
+    throw new Error(`Некорректный формат кода DTC: "${codeStr}" (ожидается [P/C/B/U][0-3][0-9A-F]{3}, например P0300)`);
+  }
+  const prefixMap = { P: 0, C: 1, B: 2, U: 3 };
+  const sysBits = prefixMap[match[1]] << 14;
+  const firstDigit = parseInt(match[2], 10) << 12;
+  const restHex = parseInt(match[3], 16);
+  return (sysBits | firstDigit | restHex) >>> 0;
+}
+
+// Декодирование uint16 обратно в строку вида "P0300"
+function decodeUint16ToDtc(word) {
+  const letters = ['P', 'C', 'B', 'U'];
+  const letter = letters[(word >>> 14) & 0x03];
+  const d1 = (word >>> 12) & 0x03;
+  const rest = (word & 0x0FFF).toString(16).toUpperCase().padStart(3, '0');
+  return `${letter}${d1}${rest}`;
 }
