@@ -297,40 +297,75 @@ function updateAddPidDropdown() {
   });
 }
 
+function formatRawBadge(item, rawNum) {
+  const hexPad = item.bytes * 2;
+  const hexStr = '0x' + (rawNum >>> 0).toString(16).toUpperCase().padStart(hexPad, '0');
+  return `Raw: ${rawNum}  [${hexStr}]`;
+}
+
 function updatePhysicalPreview(item) {
   const inputEl = document.getElementById(`input_${item.pid}`);
   const physEl = document.getElementById(`phys_${item.pid}`);
   if (!inputEl || !physEl) return;
 
   const rawStr = inputEl.value.trim();
-  const num = Number(rawStr);
+  const physNum = Number(rawStr);
 
-  if (rawStr === '' || !Number.isInteger(num) || num < item.min || num > item.max) {
-    physEl.textContent = `Вне диапазона (${item.min}..${item.max})`;
+  if (rawStr === '' || !Number.isFinite(physNum) || physNum < item.physMin || physNum > item.physMax) {
+    physEl.textContent = `Вне диапазона (${item.physMin}..${item.physMax})`;
     physEl.classList.add('error');
     return;
   }
 
   physEl.classList.remove('error');
-  const hexPad = item.bytes * 2;
-  const hexStr = '0x' + num.toString(16).toUpperCase().padStart(hexPad, '0');
-  physEl.textContent = `${item.formatPhysical(num)}  [${hexStr}]`;
+  const rawVal = item.physToRaw(physNum);
+  activeValues.set(item.pid, rawVal);
+  physEl.textContent = formatRawBadge(item, rawVal);
 }
+
+// Живой предпросмотр бегущих значений на карточках каждые 100 мс
+setInterval(() => {
+  if (activeDynamic.size === 0) return;
+  const now = performance.now();
+
+  activeDynamic.forEach((cfg, pid) => {
+    if (!cfg || cfg.mode === 0) return;
+    const item = ALL_PIDS.find((p) => p.pid === pid);
+    const physEl = document.getElementById(`phys_${pid}`);
+    if (!item || !physEl) return;
+
+    const min = Number(cfg.min);
+    const max = Number(cfg.max);
+    if (!Number.isInteger(min) || !Number.isInteger(max) || min < item.min || max > item.max) {
+      return;
+    }
+
+    const curRaw = computeDynamicValue(cfg, now);
+    const hexPad = item.bytes * 2;
+    const hexStr = '0x' + (curRaw >>> 0).toString(16).toUpperCase().padStart(hexPad, '0');
+    physEl.classList.remove('error');
+    physEl.textContent = `▶ ${item.formatPhysical(curRaw)}  [${hexStr}]`;
+  });
+}, 100);
 
 function renderPidCards() {
   pidGrid.innerHTML = '';
   const activeItems = ALL_PIDS.filter((item) => activeValues.has(item.pid));
   pidCounter.textContent = `Активно PID: ${activeItems.length} / ${ALL_PIDS.length}`;
 
-    activeItems.forEach((item) => {
-    const currentVal = activeValues.get(item.pid);
+  activeItems.forEach((item) => {
+    const currentRaw = Number(activeValues.get(item.pid));
+    const currentPhys = item.rawToPhys(Number.isFinite(currentRaw) ? currentRaw : item.defaultValue);
+
     const dynCfg = activeDynamic.get(item.pid) || {
       mode: 0,
-      min: Number(currentVal) || item.min,
+      min: Number.isFinite(currentRaw) ? currentRaw : item.min,
       max: item.max,
       periodMs: 3000
     };
     const isDyn = dynCfg.mode > 0;
+    const dynMinPhys = item.rawToPhys(dynCfg.min);
+    const dynMaxPhys = item.rawToPhys(dynCfg.max);
 
     const card = document.createElement('div');
     card.className = 'pid-card';
@@ -343,8 +378,8 @@ function renderPidCards() {
             <span class="pid-bits-tag" style="flex-shrink: 0;">${item.bits}B</span>
             <span class="pid-name" title="${item.name}" style="white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: 13px;">${item.name}</span>
           </div>
-          <div class="hint" title="Диапазон: ${item.min}..${item.max} • ${item.formulaHint}" style="font-size: 11px; margin-top: 3px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">
-            ${item.min}..${item.max} • ${item.formulaHint}
+          <div class="hint" title="Диапазон: ${item.physMin}..${item.physMax} ${item.unit} • ${item.formulaHint}" style="font-size: 11px; margin-top: 3px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">
+            ${item.physMin}..${item.physMax} ${item.unit} • ${item.formulaHint}
           </div>
         </div>
         <div style="display: flex; align-items: center; gap: 4px; flex-shrink: 0;">
@@ -358,19 +393,19 @@ function renderPidCards() {
         </div>
       </div>
 
-      <!-- Статический режим -->
+      <!-- Статический режим (ввод в физических единицах) -->
       <div id="static_grp_${item.pid}" class="input-group" style="display: ${isDyn ? 'none' : 'flex'}; align-items: center; gap: 8px; margin-top: 6px;">
-        <input type="number" id="input_${item.pid}" min="${item.min}" max="${item.max}" step="1" value="${currentVal}" style="width: 82px; height: 30px; padding: 3px 8px; flex-shrink: 0;">
+        <input type="number" id="input_${item.pid}" min="${item.physMin}" max="${item.physMax}" step="${item.physStep}" value="${currentPhys}" style="width: 92px; height: 30px; padding: 3px 8px; flex-shrink: 0;">
         ${!isDyn ? `<span id="phys_${item.pid}" class="phys-badge" style="flex: 1; height: 30px; display: inline-flex; align-items: center; justify-content: center; font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;"></span>` : ''}
       </div>
 
-      <!-- Динамический режим (Min / Max / Period + живой предпросмотр) -->
+      <!-- Динамический режим (Min / Max в физических единицах + Период + живой предпросмотр) -->
       <div id="dyn_grp_${item.pid}" style="display: ${isDyn ? 'flex' : 'none'}; flex-direction: column; gap: 6px; margin-top: 6px;">
         <div style="display: flex; align-items: center; gap: 6px;">
-          <input type="number" id="dyn_min_${item.pid}" min="${item.min}" max="${item.max}" value="${dynCfg.min}" title="Min (сырое)" placeholder="Min" style="width: 68px; height: 28px; padding: 2px 6px; font-size: 12px;">
+          <input type="number" id="dyn_min_${item.pid}" min="${item.physMin}" max="${item.physMax}" step="${item.physStep}" value="${dynMinPhys}" title="Min (${item.unit})" placeholder="Min" style="width: 74px; height: 28px; padding: 2px 6px; font-size: 12px;">
           <span style="font-size: 11px; opacity: 0.7;">→</span>
-          <input type="number" id="dyn_max_${item.pid}" min="${item.min}" max="${item.max}" value="${dynCfg.max}" title="Max (сырое)" placeholder="Max" style="width: 68px; height: 28px; padding: 2px 6px; font-size: 12px;">
-          <input type="number" id="dyn_per_${item.pid}" min="0.1" max="65.5" step="0.1" value="${(dynCfg.periodMs / 1000).toFixed(1)}" title="Период цикла (сек)" style="width: 58px; height: 28px; padding: 2px 6px; font-size: 12px;">
+          <input type="number" id="dyn_max_${item.pid}" min="${item.physMin}" max="${item.physMax}" step="${item.physStep}" value="${dynMaxPhys}" title="Max (${item.unit})" placeholder="Max" style="width: 74px; height: 28px; padding: 2px 6px; font-size: 12px;">
+          <input type="number" id="dyn_per_${item.pid}" min="0.1" max="65.5" step="0.1" value="${(dynCfg.periodMs / 1000).toFixed(1)}" title="Период цикла (сек)" style="width: 56px; height: 28px; padding: 2px 6px; font-size: 12px;">
           <span style="font-size: 11px; opacity: 0.7;">с</span>
         </div>
         ${isDyn ? `<span id="phys_${item.pid}" class="phys-badge" style="width: 100%; height: 26px; display: inline-flex; align-items: center; justify-content: center; font-size: 12px;"></span>` : ''}
@@ -390,10 +425,10 @@ function renderPidCards() {
       if (newMode === 0) {
         activeDynamic.delete(item.pid);
       } else {
-        const curNum = Number(activeValues.get(item.pid));
+        const curRaw = Number(activeValues.get(item.pid));
         activeDynamic.set(item.pid, {
           mode: newMode,
-          min: Number.isInteger(curNum) ? curNum : item.min,
+          min: Number.isInteger(curRaw) ? curRaw : item.min,
           max: item.max,
           periodMs: 3000
         });
@@ -403,7 +438,6 @@ function renderPidCards() {
 
     if (inputEl) {
       inputEl.addEventListener('input', () => {
-        activeValues.set(item.pid, inputEl.value);
         updatePhysicalPreview(item);
       });
     }
@@ -411,8 +445,10 @@ function renderPidCards() {
     const syncDyn = () => {
       const cfg = activeDynamic.get(item.pid);
       if (!cfg) return;
-      cfg.min = Number(minEl.value);
-      cfg.max = Number(maxEl.value);
+      const pMin = Number(minEl.value);
+      const pMax = Number(maxEl.value);
+      if (Number.isFinite(pMin)) cfg.min = item.physToRaw(pMin);
+      if (Number.isFinite(pMax)) cfg.max = item.physToRaw(pMax);
       cfg.periodMs = Math.round((parseFloat(perEl.value) || 3) * 1000);
       activeValues.set(item.pid, cfg.min);
     };
@@ -459,7 +495,7 @@ resetPidsBtn.addEventListener('click', () => {
   setStatus('Восстановлен базовый набор параметров Service 01 (12 PID)');
 });
 
-// Сбор полной конфигурации: автомобиль + значения PID
+// Сбор полной конфигурации: автомобиль + значения PID (пересчёт из физических единиц в сырые SAE J1979)
 function validateAndCollectSettings() {
   const pids = {};
   const dynamic = {};
@@ -473,37 +509,49 @@ function validateAndCollectSettings() {
       const maxEl = document.getElementById(`dyn_max_${item.pid}`);
       const perEl = document.getElementById(`dyn_per_${item.pid}`);
 
-      const minVal = Number(minEl.value.trim());
-      const maxVal = Number(maxEl.value.trim());
+      const minStr = minEl.value.trim();
+      const maxStr = maxEl.value.trim();
+      const physMinVal = Number(minStr);
+      const physMaxVal = Number(maxStr);
       const periodMs = Math.round((parseFloat(perEl.value) || 0) * 1000);
 
-      if (!Number.isInteger(minVal) || minVal < item.min || minVal > item.max ||
-          !Number.isInteger(maxVal) || maxVal < item.min || maxVal > item.max) {
-        throw new Error(`Ошибка диапазона Min/Max в "${item.name} (${item.hex})" (${item.min}..${item.max})`);
+      if (
+        minStr === '' || !Number.isFinite(physMinVal) || physMinVal < item.physMin || physMinVal > item.physMax ||
+        maxStr === '' || !Number.isFinite(physMaxVal) || physMaxVal < item.physMin || physMaxVal > item.physMax
+      ) {
+        throw new Error(
+          `Ошибка диапазона Min/Max в "${item.name} (${item.hex})" (допустимо ${item.physMin}..${item.physMax} ${item.unit})`
+        );
       }
       if (periodMs < 100 || periodMs > 65535) {
         throw new Error(`Период в "${item.name} (${item.hex})" должен быть от 0.1 до 65.5 сек`);
       }
 
-      pids[item.key] = minVal;
+      const rawMin = item.physToRaw(physMinVal);
+      const rawMax = item.physToRaw(physMaxVal);
+
+      pids[item.key] = rawMin;
       dynamic[item.key] = {
         mode: dynCfg.mode,
-        min: minVal,
-        max: maxVal,
+        min: rawMin,
+        max: rawMax,
         periodMs
       };
     } else {
       const inputEl = document.getElementById(`input_${item.pid}`);
       inputEl.classList.remove('invalid');
 
-      const rawValue = inputEl.value.trim();
-      const numValue = Number(rawValue);
+      const rawStr = inputEl.value.trim();
+      const physNum = Number(rawStr);
 
-      if (rawValue === '' || !Number.isInteger(numValue) || numValue < item.min || numValue > item.max) {
+      if (rawStr === '' || !Number.isFinite(physNum) || physNum < item.physMin || physNum > item.physMax) {
         inputEl.classList.add('invalid');
-        throw new Error(`Ошибка в поле "${item.name} (${item.hex})": введите целое число от ${item.min} до ${item.max}`);
+        throw new Error(
+          `Ошибка в поле "${item.name} (${item.hex})": введите значение от ${item.physMin} до ${item.physMax} ${item.unit}`
+        );
       }
-      pids[item.key] = numValue;
+
+      pids[item.key] = item.physToRaw(physNum);
     }
   }
 
