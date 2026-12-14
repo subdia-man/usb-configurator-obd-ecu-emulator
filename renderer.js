@@ -49,11 +49,6 @@ const clearDtcBtn = document.getElementById('clearDtcsBtn');
 const dtcCounter = document.getElementById('dtcCounter');
 const dtcList = document.getElementById('dtcList');
 
-// Service 09 (Vehicle Information) элементы
-const ALL_S09_PIDS = window.SERVICE_09_PIDS || [];
-const s09Grid = document.getElementById('s09Grid');
-const s09Counter = document.getElementById('s09Counter');
-
 // Service 02 (Freeze Frame) элементы
 const ffCounter = document.getElementById('ffCounter');
 const captureFfBtn = document.getElementById('captureFfBtn');
@@ -63,6 +58,10 @@ const ffSummaryList = document.getElementById('ffSummaryList');
 
 let freezeFrameState = null; // null либо { dtc: 'P0300' | null, pids: Map<pidNum, rawIntVal> }
 
+// Service 09 (Vehicle Information)
+const ALL_S09_PIDS = window.SERVICE_09_PIDS || [];
+const s09Grid = document.getElementById('s09Grid');
+const s09Counter = document.getElementById('s09Counter');
 const s09State = new Map();
 ALL_S09_PIDS.forEach((item) => {
   s09State.set(item.pid, {
@@ -79,9 +78,10 @@ const ALL_PIDS = window.SERVICE_01_PIDS;
 const VEHICLES = window.VEHICLE_CATALOG;
 
 const activeValues = new Map();
+const activeDynamic = new Map();
 const dynamicConfigs = new Map(); // Map<pid, { mode: 0|1|2, min: number, max: number, periodMs: number }>
 const activeDtcs = []; // Массив строк вида 'P0300', 'U0100'
-const MAX_DTC_COUNT = 16;
+const MAX_DTCS = 16;
 let isConnected = false;
 
 // Справочник типовых кодов неисправностей OBD-II
@@ -106,40 +106,53 @@ const COMMON_DTCS = [
   { code: 'U0121', desc: 'Потеря связи с блоком управления ABS' }
 ];
 
-// Service 02 (Freeze Frame)
-const ffCounter = document.getElementById('ffCounter');
-const captureFfBtn = document.getElementById('captureFfBtn');
-const clearFfBtn = document.getElementById('clearFfBtn');
-const autoFfCheckbox = document.getElementById('autoFfCheckbox');
-const ffSummaryList = document.getElementById('ffSummaryList');
-let freezeFrameState = null; // null | { dtc: string | null, pids: Map<pidNum, rawVal> }
-
-// Service 09 (Vehicle Information)
-const ALL_S09_PIDS = window.SERVICE_09_PIDS || [];
-const s09Grid = document.getElementById('s09Grid');
-const s09Counter = document.getElementById('s09Counter');
-const s09State = new Map();
-ALL_S09_PIDS.forEach((item) => {
-  s09State.set(item.pid, {
-    enabled: item.defaultVisible,
-    value: item.defaultValue.trimEnd()
-  });
-});
-
 function computeDynamicValue(cfg, elapsedMs) {
   const min = Number(cfg.min);
   const max = Number(cfg.max);
   const period = Math.max(100, Number(cfg.periodMs) || 3000);
   const phase = (elapsedMs % period) / period; // 0.0 .. 1.0
 
-  const step = Math.max(1, Math.round((maxBound - minBound) * 0.1));
-  return {
-    mode: 0,
-    min: num,
-    max: Math.min(maxBound, num + step),
-    periodMs: 3000
-  };
+  if (cfg.mode === 1) {
+    // Sweep ⇄ (треугольник: 0 -> 1 -> 0)
+    const tri = phase < 0.5 ? phase * 2 : (1 - phase) * 2;
+    return Math.round(min + (max - min) * tri);
+  }
+  if (cfg.mode === 2) {
+    // Ramp ↗ (пила: 0 -> 1, резкий сброс)
+    return Math.round(min + (max - min) * phase);
+  }
+  if (cfg.mode === 3) {
+    // Wave ~ (плавная синусоида)
+    const wave = (1 - Math.cos(phase * 2 * Math.PI)) / 2;
+    return Math.round(min + (max - min) * wave);
+  }
+  return min;
 }
+
+// Живой предпросмотр бегущих значений на карточках каждые 100 мс
+setInterval(() => {
+  if (activeDynamic.size === 0) return;
+  const now = performance.now();
+
+  activeDynamic.forEach((cfg, pid) => {
+    if (!cfg || cfg.mode === 0) return;
+    const item = ALL_PIDS.find((p) => p.pid === pid);
+    const physEl = document.getElementById(`phys_${pid}`);
+    if (!item || !physEl) return;
+
+    const min = Number(cfg.min);
+    const max = Number(cfg.max);
+    if (!Number.isInteger(min) || !Number.isInteger(max) || min < item.min || max > item.max) {
+      return;
+    }
+
+    const curRaw = computeDynamicValue(cfg, now);
+    const hexPad = item.bytes * 2;
+    const hexStr = '0x' + (curRaw >>> 0).toString(16).toUpperCase().padStart(hexPad, '0');
+    physEl.classList.remove('error');
+    physEl.textContent = `▶ ${item.formatPhysical(curRaw)}  [${hexStr}]`;
+  });
+}, 100);
 
 // Переключение светлой и тёмной темы
 themeToggleBtn.addEventListener('click', () => {
@@ -212,10 +225,9 @@ modelSelect.addEventListener('change', () => {
 // --- Инициализация PID ---
 function initDefaultPids() {
   activeValues.clear();
-  dynamicConfigs.clear();
+  activeDynamic.clear();
   ALL_PIDS.filter((item) => item.defaultVisible).forEach((item) => {
     activeValues.set(item.pid, item.defaultValue);
-    dynamicConfigs.set(item.pid, getDefaultDynamic(item, item.defaultValue));
   });
 }
 
@@ -336,24 +348,30 @@ function updateAddPidDropdown() {
   });
 }
 
+function formatRawBadge(item, rawNum) {
+  const hexPad = item.bytes * 2;
+  const hexStr = '0x' + (rawNum >>> 0).toString(16).toUpperCase().padStart(hexPad, '0');
+  return `Raw: ${rawNum}  [${hexStr}]`;
+}
+
 function updatePhysicalPreview(item) {
   const inputEl = document.getElementById(`input_${item.pid}`);
   const physEl = document.getElementById(`phys_${item.pid}`);
   if (!inputEl || !physEl) return;
 
   const rawStr = inputEl.value.trim();
-  const num = Number(rawStr);
+  const physNum = Number(rawStr);
 
-  if (rawStr === '' || !Number.isInteger(num) || num < item.min || num > item.max) {
-    physEl.textContent = `Вне диапазона (${item.min}..${item.max})`;
+  if (rawStr === '' || !Number.isFinite(physNum) || physNum < item.physMin || physNum > item.physMax) {
+    physEl.textContent = `Вне диапазона (${item.physMin}..${item.physMax} ${item.unit})`;
     physEl.classList.add('error');
     return;
   }
 
   physEl.classList.remove('error');
-  const hexPad = item.bytes * 2;
-  const hexStr = '0x' + num.toString(16).toUpperCase().padStart(hexPad, '0');
-  physEl.textContent = `${item.formatPhysical(num)}  [${hexStr}]`;
+  const rawVal = item.physToRaw(physNum);
+  activeValues.set(item.pid, rawVal);
+  physEl.textContent = formatRawBadge(item, rawVal);
 }
 
 function updateRangePreview(item) {
@@ -556,12 +574,12 @@ function addDtcCode(rawCode) {
     setStatus(`Ошибка ${code} уже есть в списке активных DTC`, 'error');
     return;
   }
-  if (activeDtcs.length >= MAX_DTC_COUNT) {
-    setStatus(`Достигнут лимит ошибок DTC (${MAX_DTC_COUNT} шт.)`, 'error');
+  if (activeDtcs.length >= MAX_DTCS) {
+    setStatus(`Достигнут лимит ошибок DTC (${MAX_DTCS} шт.)`, 'error');
     return;
   }
   activeDtcs.push(code);
-  renderDtcList();
+  renderDtcChips();
     if (activeDtcs.length === 1 && autoFfCheckbox && autoFfCheckbox.checked && !freezeFrameState) {
     captureFreezeFrameSnapshot(true);
   } else {
@@ -572,38 +590,6 @@ function addDtcCode(rawCode) {
     setStatus(`Добавлен код ошибки ${code}`);
   }
   setStatus(`Добавлен код ошибки ${code}`);
-}
-
-function renderDtcList() {
-  dtcCounter.textContent = `Ошибок DTC: ${activeDtcs.length} / ${MAX_DTC_COUNT}`;
-  dtcList.innerHTML = '';
-
-  if (activeDtcs.length === 0) {
-    dtcList.innerHTML = '<div class="hint">Активных неисправностей нет (Service 03 вернёт 0 ошибок)</div>';
-    return;
-  }
-
-  activeDtcs.forEach((code) => {
-    const preset = COMMON_DTCS.find((d) => d.code === code);
-    const chip = document.createElement('div');
-    chip.className = 'dtc-chip';
-    chip.title = preset ? preset.desc : 'Пользовательский код DTC';
-    chip.innerHTML = `<span>${code}</span> <button type="button" class="dtc-chip-remove" title="Удалить ошибку ${code}">×</button>`;
-    chip.querySelector('.dtc-chip-remove').addEventListener('click', () => {
-      const idx = activeDtcs.indexOf(code);
-      if (idx !== -1) activeDtcs.splice(idx, 1);
-      renderDtcList();
-        if (activeDtcs.length === 0) {
-        clearFreezeFrameSnapshot();
-      } else if (freezeFrameState) {
-        freezeFrameState.dtc = activeDtcs[0];
-        renderFreezeFrameSummary();
-      }
-
-      setStatus(`Код ошибки ${code} удалён`);
-    });
-    dtcList.appendChild(chip);
-  });
 }
 
 function captureFreezeFrameSnapshot(isAuto = false) {
@@ -710,7 +696,7 @@ dtcCustomInput.addEventListener('keydown', (e) => {
 
 clearDtcBtn.addEventListener('click', () => {
   activeDtcs.length = 0;
-  renderDtcList();
+  renderDtcChips();
   clearFreezeFrameSnapshot();
   setStatus('Список кодов неисправностей DTC очищен');
 });
@@ -841,12 +827,12 @@ function captureFreezeFrameSnapshot(isAuto = false) {
     pids: snapshotMap
   };
 
-  renderFreezeFrameSummary();
+    renderFreezeFrameSummary();
   setStatus(
     isAuto
       ? `Добавлен код ${activeDtcs[0]} и автоматически снят стоп-кадр (${snapshotMap.size} PID)`
-    'success'
       : `Стоп-кадр (Service 02) зафиксирован: ${snapshotMap.size} PID`,
+    'success'
   );
 }
 
@@ -977,94 +963,61 @@ function validateAndCollectSettings() {
   const activeItems = ALL_PIDS.filter((item) => activeValues.has(item.pid));
 
   for (const item of activeItems) {
-    const dyn = dynamicConfigs.get(item.pid) || { mode: 0 };
-    const mode = Number(dyn.mode) || 0;
+    const dynCfg = activeDynamic.get(item.pid);
 
-    if (mode === 0) {
-      const inputEl = document.getElementById(`input_${item.pid}`);
-      inputEl.classList.remove('invalid');
-
-      const rawValue = inputEl.value.trim();
-      const numValue = Number(rawValue);
-
-      if (
-        rawValue === '' ||
-        !Number.isInteger(numValue) ||
-        numValue < item.min ||
-        numValue > item.max
-      ) {
-        inputEl.classList.add('invalid');
-        throw new Error(
-          `Ошибка в поле "${item.name} (${item.hex})": введите целое число от ${item.min} до ${item.max}`
-        );
-      }
-
-      pids[item.key] = numValue;
-    } else {
+    if (dynCfg && dynCfg.mode > 0) {
       const minEl = document.getElementById(`dyn_min_${item.pid}`);
       const maxEl = document.getElementById(`dyn_max_${item.pid}`);
       const perEl = document.getElementById(`dyn_per_${item.pid}`);
-      minEl.classList.remove('invalid');
-      maxEl.classList.remove('invalid');
-      perEl.classList.remove('invalid');
 
-      const minVal = Number(minEl.value.trim());
-      const maxVal = Number(maxEl.value.trim());
-      const periodMs = Number(perEl.value.trim());
+      const minStr = minEl.value.trim().replace(',', '.');
+      const maxStr = maxEl.value.trim().replace(',', '.');
+      const physMinVal = Number(minStr);
+      const physMaxVal = Number(maxStr);
+      const periodMs = Math.round((parseFloat(String(perEl.value).replace(',', '.')) || 0) * 1000);
 
-      if (minEl.value.trim() === '' || !Number.isInteger(minVal) || minVal < item.min || minVal > item.max) {
-        minEl.classList.add('invalid');
-        throw new Error(`Ошибка Min в "${item.name} (${item.hex})": диапазон ${item.min}..${item.max}`);
+      if (
+        minStr === '' || !Number.isFinite(physMinVal) || physMinVal < item.physMin || physMinVal > item.physMax ||
+        maxStr === '' || !Number.isFinite(physMaxVal) || physMaxVal < item.physMin || physMaxVal > item.physMax
+      ) {
+        throw new Error(
+          `Ошибка диапазона Min/Max в "${item.name} (${item.hex})" (допустимо ${item.physMin}..${item.physMax} ${item.unit})`
+        );
       }
-      if (maxEl.value.trim() === '' || !Number.isInteger(maxVal) || maxVal < item.min || maxVal > item.max || minVal > maxVal) {
-        maxEl.classList.add('invalid');
-        throw new Error(`Ошибка Max в "${item.name} (${item.hex})": должно быть Min ≤ Max ≤ ${item.max}`);
-      }
-      if (perEl.value.trim() === '' || !Number.isInteger(periodMs) || periodMs < 100 || periodMs > 65535) {
-        perEl.classList.add('invalid');
-        throw new Error(`Ошибка периода в "${item.name} (${item.hex})": допустимо 100..65535 мс`);
+      if (periodMs < 100 || periodMs > 65535) {
+        throw new Error(`Период в "${item.name} (${item.hex})" должен быть от 0.1 до 65.5 сек`);
       }
 
-      pids[item.key] = minVal;
-      dynamic[item.key] = { mode, min: minVal, max: maxVal, periodMs };
+      const rawMin = item.physToRaw(physMinVal);
+      const rawMax = item.physToRaw(physMaxVal);
+
+      pids[item.key] = rawMin;
+      dynamic[item.key] = {
+        mode: dynCfg.mode,
+        min: rawMin,
+        max: rawMax,
+        periodMs
+      };
+    } else {
+      const inputEl = document.getElementById(`input_${item.pid}`);
+      inputEl.classList.remove('invalid');
+
+      const rawStr = inputEl.value.trim().replace(',', '.');
+      const physNum = Number(rawStr);
+
+      if (rawStr === '' || !Number.isFinite(physNum) || physNum < item.physMin || physNum > item.physMax) {
+        inputEl.classList.add('invalid');
+        throw new Error(
+          `Ошибка в поле "${item.name} (${item.hex})": введите значение от ${item.physMin} до ${item.physMax} ${item.unit}`
+        );
+      }
+
+      pids[item.key] = item.physToRaw(physNum);
     }
   }
 
   // Сбор и валидация Service 09 (Vehicle Information)
   const service09 = {};
-  for (const item of ALL_S09_PIDS) {
-    const st = s09State.get(item.pid);
-    const inputEl = document.getElementById(`s09_input_${item.pid}`);
-    if (inputEl) inputEl.classList.remove('invalid');
-
-    if (!st || !st.enabled) continue;
-
-    const val = inputEl ? inputEl.value : st.value;
-
-    if (item.type === 'hex') {
-      const compact = val.replace(/\s+/g, '');
-      if (!/^[0-9a-fA-F]+$/.test(compact) || compact.length !== item.bytes * 2) {
-        if (inputEl) inputEl.classList.add('invalid');
-        throw new Error(
-          `Service 09 (${item.hex} ${item.name}): введите ровно ${item.bytes * 2} HEX-символов (0–9, A–F)`
-        );
-      }
-      service09[item.key] = compact.toUpperCase();
-    } else {
-      if (!/^[\x20-\x7E]*$/.test(val) || val.length > item.bytes) {
-        if (inputEl) inputEl.classList.add('invalid');
-        throw new Error(
-          `Service 09 (${item.hex} ${item.name}): допускаются только печатные ASCII-символы (до ${item.bytes} байт)`
-        );
-      }
-      service09[item.key] = val;
-    }
-  }
-
-  const makeCode = Number(makeSelect.value);
-  const vehicleObj = VEHICLES.find((v) => v.code === makeCode);
-
-    const service09 = {};
   for (const item of ALL_S09_PIDS) {
     const st = s09State.get(item.pid);
     const inputEl = document.getElementById(`s09_input_${item.pid}`);
@@ -1088,9 +1041,10 @@ function validateAndCollectSettings() {
     }
   }
 
+  // Сбор Service 02 (Freeze Frame)
   let freezeFrame = null;
-    const ffPidsObj = {};
   if (freezeFrameState && freezeFrameState.pids.size > 0) {
+    const ffPidsObj = {};
     freezeFrameState.pids.forEach((val, pidNum) => {
       const item = ALL_PIDS.find((p) => p.pid === pidNum);
       if (item) ffPidsObj[item.key] = val;
@@ -1100,6 +1054,9 @@ function validateAndCollectSettings() {
       pids: ffPidsObj
     };
   }
+
+  const makeCode = Number(makeSelect.value);
+  const vehicleObj = VEHICLES.find((v) => v.code === makeCode);
 
   return {
     vehicle: {
@@ -1113,7 +1070,6 @@ function validateAndCollectSettings() {
     service09,
     freezeFrame
   };
-
 }
 
 // Загрузка конфигурации из JSON или ЭБУ
@@ -1164,14 +1120,14 @@ function applySettings(loadedData) {
   // Восстановление списка ошибок DTC (Service 03)
   activeDtcs.length = 0;
   if (Array.isArray(loadedData.dtcs)) {
-    loadedData.dtcs.slice(0, MAX_DTC_COUNT).forEach((rawCode) => {
+    loadedData.dtcs.slice(0, MAX_DTCS).forEach((rawCode) => {
       const code = normalizeDtcCode(rawCode);
       if (isValidDtcCode(code) && !activeDtcs.includes(code)) {
         activeDtcs.push(code);
       }
     });
   }
-  renderDtcList();
+  renderDtcChips();
 
   // Восстановление Service 09 (Vehicle Information)
   const s09Source = loadedData.service09 || {};
@@ -1205,30 +1161,6 @@ function applySettings(loadedData) {
     freezeFrameState = null;
   }
 
-    const s09Source = loadedData.service09 || {};
-  ALL_S09_PIDS.forEach((item) => {
-    if (s09Source[item.key] !== undefined) {
-      s09State.set(item.pid, { enabled: true, value: String(s09Source[item.key]).trimEnd() });
-    } else if (loadedData.service09 !== undefined) {
-      const prev = s09State.get(item.pid);
-      s09State.set(item.pid, { enabled: false, value: prev ? prev.value : item.defaultValue.trimEnd() });
-    }
-  });
-  renderS09Cards();
-
-  if (loadedData.freezeFrame && loadedData.freezeFrame.pids) {
-    const restoredMap = new Map();
-    for (const item of ALL_PIDS) {
-      if (loadedData.freezeFrame.pids[item.key] !== undefined) {
-        restoredMap.set(item.pid, Number(loadedData.freezeFrame.pids[item.key]));
-      }
-    }
-    freezeFrameState = restoredMap.size > 0
-      ? { dtc: loadedData.freezeFrame.dtc || null, pids: restoredMap }
-      : null;
-  } else {
-    freezeFrameState = null;
-  }
   renderPidCards();
   renderFreezeFrameSummary();
 }
@@ -1636,6 +1568,40 @@ saveLogBtn.addEventListener('click', async () => {
   }
 });
 
+function renderDtcChips() {
+  if (!dtcList || !dtcCounter) return;
+  dtcCounter.textContent = `Ошибок DTC: ${activeDtcs.length} / ${MAX_DTCS}`;
+  dtcList.innerHTML = '';
+
+  if (activeDtcs.length === 0) {
+    dtcList.innerHTML = `<span class="hint" style="font-size: 12px;">Нет активных кодов неисправностей (Service 03 вернёт 0 ошибок)</span>`;
+    return;
+  }
+
+  activeDtcs.forEach((code, idx) => {
+    const found = COMMON_DTCS.find((d) => d.code === code);
+    const chip = document.createElement('div');
+    chip.title = found ? found.desc : 'Пользовательский код DTC';
+    chip.style.cssText = 'display: inline-flex; align-items: center; gap: 6px; padding: 5px 10px; border-radius: 6px; border: 1px solid #ef4444; background: rgba(239, 68, 68, 0.12); font-family: monospace; font-weight: 700; font-size: 13px;';
+    chip.innerHTML = `
+      <span style="color: #ef4444;">${code}</span>
+      ${found ? `<span style="font-family: sans-serif; font-weight: 400; font-size: 11px; opacity: 0.85; max-width: 190px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">${found.desc}</span>` : ''}
+      <button type="button" style="border: none; background: transparent; color: #ef4444; font-weight: 700; cursor: pointer; padding: 0 2px; font-size: 14px;">×</button>
+    `;
+    chip.querySelector('button').addEventListener('click', () => {
+      activeDtcs.splice(idx, 1);
+      renderDtcChips();
+      if (activeDtcs.length === 0) {
+        clearFreezeFrameSnapshot();
+      } else if (freezeFrameState) {
+        freezeFrameState.dtc = activeDtcs[0];
+        renderFreezeFrameSummary();
+      }
+    });
+    dtcList.appendChild(chip);
+  });
+}
+
 window.api.onSerialLog((entry) => {
   totalLoggedPackets++;
   logCountBadge.textContent = `Пакетов: ${totalLoggedPackets}`;
@@ -1700,7 +1666,7 @@ function addDtcCode(rawCode) {
     });
     dtcList.appendChild(chip);
   });
-}
+})
 
 if (addPresetDtcBtn) {
   addPresetDtcBtn.addEventListener('click', () => addDtcCode(presetDtcSelect.value));
@@ -1729,21 +1695,25 @@ if (clearDtcsBtn) {
   });
 }
 
-initDtcSelector();
+if (dtcPresetSelect) {
+  dtcPresetSelect.innerHTML = '';
+  COMMON_DTCS.forEach((item) => {
+    const opt = document.createElement('option');
+    opt.value = item.code;
+    opt.textContent = `${item.code} — ${item.desc}`;
+    dtcPresetSelect.appendChild(opt);
+  });
+}
+
 renderDtcChips();
 renderS09Cards();
 renderFreezeFrameSummary();
-
-  const collapsed = section.classList.toggle('collapsed');
-  btn.textContent = collapsed ? 'Развернуть' : 'Свернуть';
-  btn.setAttribute('aria-expanded', String(!collapsed));
-});
 
 refreshBtn.addEventListener('click', loadPorts);
 initVehicleSelectors();
 initDtcPresets();
 renderPidCards();
-renderDtcList();
+renderDtcChips();
 renderS09Cards();
 renderFreezeFrameSummary();
 loadPorts();

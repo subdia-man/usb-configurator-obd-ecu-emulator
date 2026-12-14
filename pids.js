@@ -512,17 +512,14 @@ const PROCESSED_PIDS = SERVICE_01_PIDS.map((item) => {
   const max = item.bytes === 1 ? 255 : item.bytes === 2 ? 65535 : 4294967295;
   const isBitmask = BITMASK_PIDS.has(item.pid);
 
-  // Извлекаем единицу измерения из строки formatPhysical(defaultValue)
   const sampleStr = item.formatPhysical(item.defaultValue);
   const unitMatch = sampleStr.replace(/[-+]?\d+(?:\.\d+)?/, '').trim();
   const unit = isBitmask ? 'raw' : (unitMatch || '');
 
-  // Определяем точность (шаг) по количеству знаков после точки в formatPhysical
   const decMatch = sampleStr.match(/\.(\d+)/);
   const decimals = isBitmask ? 0 : (decMatch ? decMatch[1].length : 0);
   const physStep = decimals === 0 ? 1 : Number((1 / Math.pow(10, decimals)).toFixed(decimals));
 
-  // Линейная калибровка по двум точкам (raw = 0 и raw = max)
   const p0 = isBitmask ? 0 : extractNumericFromFormatted(item.formatPhysical(0));
   const pMax = isBitmask ? max : extractNumericFromFormatted(item.formatPhysical(max));
   const slope = (pMax - p0) / max;
@@ -608,18 +605,9 @@ const SERVICE_09_PIDS = [
   }
 ];
 
-// Универсальный экспорт: работает и в Node.js (main.js), и в браузере (index.html)
 if (typeof module !== 'undefined' && module.exports) {
   module.exports = { SERVICE_01_PIDS: PROCESSED_PIDS, SERVICE_09_PIDS };
 } else {
   window.SERVICE_01_PIDS = PROCESSED_PIDS;
-  window.SERVICE_09_PIDS = SERVICE_09_PIDS;
-}
-
-// Универсальный экспорт: работает и в Node.js (main.js), и в браузере (index.html)
-if (typeof module !== 'undefined' && module.exports) {
-  module.exports = { SERVICE_01_PIDS: PROCESSED_PIDS };
-} else {
-  window.SERVICE_01_PIDS = SERVICE_01_PIDS;
   window.SERVICE_09_PIDS = SERVICE_09_PIDS;
 }
