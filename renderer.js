@@ -98,11 +98,18 @@ const COMMON_DTCS = [
 ];
 
 function getDefaultDynamic(item, baseVal) {
-  const num = Number.isInteger(Number(baseVal)) ? Number(baseVal) : item.defaultValue;
+  const minBound = Number.isFinite(Number(item.min)) ? Number(item.min) : 0;
+  const maxBound = Number.isFinite(Number(item.max)) ? Number(item.max) : 255;
+  const parsed = Number(baseVal);
+  const num = Number.isFinite(parsed)
+    ? parsed
+    : (Number.isFinite(Number(item.defaultValue)) ? Number(item.defaultValue) : minBound);
+
+  const step = Math.max(1, Math.round((maxBound - minBound) * 0.1));
   return {
     mode: 0,
     min: num,
-    max: Math.min(item.max, num + Math.max(1, Math.round((item.max - item.min) * 0.1))),
+    max: Math.min(maxBound, num + step),
     periodMs: 3000
   };
 }
