@@ -13,20 +13,20 @@ const addPidBtn = document.getElementById('addPidBtn');
 const resetPidsBtn = document.getElementById('resetPidsBtn');
 const loadJsonBtn = document.getElementById('loadJsonBtn');
 const saveJsonBtn = document.getElementById('saveJsonBtn');
+const previewBinBtn = document.getElementById('previewBinBtn');
+const saveBinBtn = document.getElementById('saveBinBtn');
+const fetchEcuBtn = document.getElementById('fetchEcuBtn');
 const sendBtn = document.getElementById('sendBtn');
 const progressFill = document.getElementById('progressFill');
 const pidCounter = document.getElementById('pidCounter');
 const statusDiv = document.getElementById('status');
 const pidGrid = document.getElementById('pidGrid');
-const previewBinBtn = document.getElementById('previewBinBtn');
-const saveBinBtn = document.getElementById('saveBinBtn');
 const hexModal = document.getElementById('hexModal');
 const hexModalTitle = document.getElementById('hexModalTitle');
 const hexModalBody = document.getElementById('hexModalBody');
 const closeHexModalBtn = document.getElementById('closeHexModalBtn');
 const copyHexBtn = document.getElementById('copyHexBtn');
 const okHexModalBtn = document.getElementById('okHexModalBtn');
-const fetchEcuBtn = document.getElementById('fetchEcuBtn');
 const ecuCatalogModal = document.getElementById('ecuCatalogModal');
 const ecuCatalogTitle = document.getElementById('ecuCatalogTitle');
 const ecuCatalogBody = document.getElementById('ecuCatalogBody');
@@ -37,66 +37,77 @@ const toggleLogBtn = document.getElementById('toggleLogBtn');
 const logCountBadge = document.getElementById('logCountBadge');
 const autoScrollLog = document.getElementById('autoScrollLog');
 const clearLogBtn = document.getElementById('clearLogBtn');
-const saveLogBtn = document.getElementById('saveLogBtn');
 const logConsole = document.getElementById('logConsole');
+const saveLogBtn = document.getElementById('saveLogBtn');
+
+// Service 03 (DTC) элементы
+const dtcPresetSelect = document.getElementById('presetDtcSelect');
+const addPresetDtcBtn = document.getElementById('addPresetDtcBtn');
+const dtcCustomInput = document.getElementById('customDtcInput');
+const addCustomDtcBtn = document.getElementById('addCustomDtcBtn');
+const clearDtcBtn = document.getElementById('clearDtcsBtn');
+const dtcCounter = document.getElementById('dtcCounter');
+const dtcList = document.getElementById('dtcList');
+
+// Service 09 (Vehicle Information) элементы
+const ALL_S09_PIDS = window.SERVICE_09_PIDS || [];
+const s09Grid = document.getElementById('s09Grid');
+const s09Counter = document.getElementById('s09Counter');
+
+const s09State = new Map();
+ALL_S09_PIDS.forEach((item) => {
+  s09State.set(item.pid, {
+    enabled: item.defaultVisible,
+    value: item.defaultValue.trimEnd()
+  });
+});
+
+const MAX_SAVED_LOG_LINES = 5000;
+const logHistory = [];
+let activeUidHex = null;
 
 const ALL_PIDS = window.SERVICE_01_PIDS;
 const VEHICLES = window.VEHICLE_CATALOG;
 
 const activeValues = new Map();
+const dynamicConfigs = new Map(); // Map<pid, { mode: 0|1|2, min: number, max: number, periodMs: number }>
+const activeDtcs = []; // Массив строк вида 'P0300', 'U0100'
+const MAX_DTC_COUNT = 16;
 let isConnected = false;
 
-// Динамические параметры по номеру PID: { mode: 0|1|2|3, min: number, max: number, periodMs: number }
-const activeDynamic = new Map();
+// Справочник типовых кодов неисправностей OBD-II
+const COMMON_DTCS = [
+  { code: 'P0100', desc: 'Массовый расход воздуха (MAF) — неисправность цепи' },
+  { code: 'P0115', desc: 'Датчик температуры ОЖ (ECT) — неисправность цепи' },
+  { code: 'P0120', desc: 'Датчик положения дроссельной заслонки (TPS) — сбой' },
+  { code: 'P0130', desc: 'Датчик кислорода (Bank 1, Sensor 1) — неисправность' },
+  { code: 'P0171', desc: 'Слишком бедная топливовоздушная смесь (Bank 1)' },
+  { code: 'P0172', desc: 'Слишком богатая топливовоздушная смесь (Bank 1)' },
+  { code: 'P0300', desc: 'Случайные / множественные пропуски зажигания' },
+  { code: 'P0301', desc: 'Пропуски зажигания в цилиндре 1' },
+  { code: 'P0302', desc: 'Пропуски зажигания в цилиндре 2' },
+  { code: 'P0335', desc: 'Датчик положения коленвала (CKP) — нет сигнала' },
+  { code: 'P0340', desc: 'Датчик положения распредвала (CMP) — неисправность' },
+  { code: 'P0420', desc: 'Низкая эффективность катализатора (Bank 1)' },
+  { code: 'P0500', desc: 'Датчик скорости автомобиля (VSS) — неисправность' },
+  { code: 'P0562', desc: 'Низкое напряжение бортовой сети' },
+  { code: 'C0035', desc: 'Датчик скорости переднего левого колеса (ABS)' },
+  { code: 'B0100', desc: 'Неисправность фронтальной подушки безопасности' },
+  { code: 'U0100', desc: 'Потеря связи с модулем управления двигателем (ECM)' },
+  { code: 'U0121', desc: 'Потеря связи с блоком управления ABS' }
+];
 
-function computeDynamicValue(cfg, elapsedMs) {
-  const min = Number(cfg.min);
-  const max = Number(cfg.max);
-  const period = Math.max(100, Number(cfg.periodMs) || 3000);
-  const phase = (elapsedMs % period) / period; // 0.0 .. 1.0
-
-  if (cfg.mode === 1) {
-    // Sweep ⇄ (треугольник: 0 -> 1 -> 0)
-    const tri = phase < 0.5 ? phase * 2 : (1 - phase) * 2;
-    return Math.round(min + (max - min) * tri);
-  }
-  if (cfg.mode === 2) {
-    // Ramp ↗ (пила: 0 -> 1, резкий сброс)
-    return Math.round(min + (max - min) * phase);
-  }
-  if (cfg.mode === 3) {
-    // Wave ~ (плавная синусоида)
-    const wave = (1 - Math.cos(phase * 2 * Math.PI)) / 2;
-    return Math.round(min + (max - min) * wave);
-  }
-  return min;
+function getDefaultDynamic(item, baseVal) {
+  const num = Number.isInteger(Number(baseVal)) ? Number(baseVal) : item.defaultValue;
+  return {
+    mode: 0,
+    min: num,
+    max: Math.min(item.max, num + Math.max(1, Math.round((item.max - item.min) * 0.1))),
+    periodMs: 3000
+  };
 }
 
-// Живой предпросмотр бегущих значений на карточках каждые 100 мс
-setInterval(() => {
-  if (activeDynamic.size === 0) return;
-  const now = performance.now();
-
-  activeDynamic.forEach((cfg, pid) => {
-    if (!cfg || cfg.mode === 0) return;
-    const item = ALL_PIDS.find((p) => p.pid === pid);
-    const physEl = document.getElementById(`phys_${pid}`);
-    if (!item || !physEl) return;
-
-    const min = Number(cfg.min);
-    const max = Number(cfg.max);
-    if (!Number.isInteger(min) || !Number.isInteger(max) || min < item.min || max > item.max) {
-      return;
-    }
-
-    const curVal = computeDynamicValue(cfg, now);
-    const hexPad = item.bytes * 2;
-    const hexStr = '0x' + (curVal >>> 0).toString(16).toUpperCase().padStart(hexPad, '0');
-    physEl.classList.remove('error');
-    physEl.textContent = `▶ ${item.formatPhysical(curVal)}  [${hexStr}]`;
-  });
-}, 100);
-
+// Переключение светлой и тёмной темы
 themeToggleBtn.addEventListener('click', () => {
   const htmlEl = document.documentElement;
   const isDark = htmlEl.getAttribute('data-theme') === 'dark';
@@ -109,6 +120,7 @@ themeToggleBtn.addEventListener('click', () => {
   }
 });
 
+// --- Блок выбора автомобиля (Марка + Модель) ---
 function initVehicleSelectors() {
   makeSelect.innerHTML = '';
   VEHICLES.forEach((v) => {
@@ -127,26 +139,13 @@ function populateModelsForMake(makeCode, preferredModel = null) {
   const vehicle = VEHICLES.find((v) => v.code === makeCode) || VEHICLES[0];
   modelSelect.innerHTML = '';
 
-  const targetNorm = preferredModel ? preferredModel.trim().toLowerCase() : null;
-
   vehicle.models.forEach((modelName) => {
     const opt = document.createElement('option');
     opt.value = modelName;
     opt.textContent = modelName;
-
-    if (targetNorm) {
-      const fullNorm = modelName.trim().toLowerCase();
-      const ascii8Norm = encodeModelAscii8(modelName).trim().toLowerCase();
-
-      if (
-        fullNorm === targetNorm ||
-        ascii8Norm === targetNorm ||
-        fullNorm.endsWith(targetNorm)
-      ) {
-        opt.selected = true;
-      }
+    if (preferredModel && modelName === preferredModel) {
+      opt.selected = true;
     }
-
     modelSelect.appendChild(opt);
   });
 
@@ -167,16 +166,22 @@ function updateVehicleHexPreview() {
 }
 
 makeSelect.addEventListener('change', () => {
+  activeUidHex = null;
   populateModelsForMake(Number(makeSelect.value));
 });
 
-modelSelect.addEventListener('change', updateVehicleHexPreview);
+modelSelect.addEventListener('change', () => {
+  activeUidHex = null;
+  updateVehicleHexPreview();
+});
 
+// --- Инициализация PID ---
 function initDefaultPids() {
   activeValues.clear();
-  activeDynamic.clear();
+  dynamicConfigs.clear();
   ALL_PIDS.filter((item) => item.defaultVisible).forEach((item) => {
     activeValues.set(item.pid, item.defaultValue);
+    dynamicConfigs.set(item.pid, getDefaultDynamic(item, item.defaultValue));
   });
 }
 
@@ -297,56 +302,55 @@ function updateAddPidDropdown() {
   });
 }
 
-function formatRawBadge(item, rawNum) {
-  const hexPad = item.bytes * 2;
-  const hexStr = '0x' + (rawNum >>> 0).toString(16).toUpperCase().padStart(hexPad, '0');
-  return `Raw: ${rawNum}  [${hexStr}]`;
-}
-
 function updatePhysicalPreview(item) {
   const inputEl = document.getElementById(`input_${item.pid}`);
   const physEl = document.getElementById(`phys_${item.pid}`);
   if (!inputEl || !physEl) return;
 
   const rawStr = inputEl.value.trim();
-  const physNum = Number(rawStr);
+  const num = Number(rawStr);
 
-  if (rawStr === '' || !Number.isFinite(physNum) || physNum < item.physMin || physNum > item.physMax) {
-    physEl.textContent = `Вне диапазона (${item.physMin}..${item.physMax})`;
+  if (rawStr === '' || !Number.isInteger(num) || num < item.min || num > item.max) {
+    physEl.textContent = `Вне диапазона (${item.min}..${item.max})`;
     physEl.classList.add('error');
     return;
   }
 
   physEl.classList.remove('error');
-  const rawVal = item.physToRaw(physNum);
-  activeValues.set(item.pid, rawVal);
-  physEl.textContent = formatRawBadge(item, rawVal);
+  const hexPad = item.bytes * 2;
+  const hexStr = '0x' + num.toString(16).toUpperCase().padStart(hexPad, '0');
+  physEl.textContent = `${item.formatPhysical(num)}  [${hexStr}]`;
 }
 
-// Живой предпросмотр бегущих значений на карточках каждые 100 мс
-setInterval(() => {
-  if (activeDynamic.size === 0) return;
-  const now = performance.now();
+function updateRangePreview(item) {
+  const minEl = document.getElementById(`dyn_min_${item.pid}`);
+  const maxEl = document.getElementById(`dyn_max_${item.pid}`);
+  const badgeEl = document.getElementById(`dyn_phys_${item.pid}`);
+  if (!minEl || !maxEl || !badgeEl) return;
 
-  activeDynamic.forEach((cfg, pid) => {
-    if (!cfg || cfg.mode === 0) return;
-    const item = ALL_PIDS.find((p) => p.pid === pid);
-    const physEl = document.getElementById(`phys_${pid}`);
-    if (!item || !physEl) return;
+  const minNum = Number(minEl.value.trim());
+  const maxNum = Number(maxEl.value.trim());
 
-    const min = Number(cfg.min);
-    const max = Number(cfg.max);
-    if (!Number.isInteger(min) || !Number.isInteger(max) || min < item.min || max > item.max) {
-      return;
-    }
+  if (
+    minEl.value.trim() === '' || maxEl.value.trim() === '' ||
+    !Number.isInteger(minNum) || !Number.isInteger(maxNum) ||
+    minNum < item.min || minNum > item.max ||
+    maxNum < item.min || maxNum > item.max
+  ) {
+    badgeEl.textContent = `Вне диапазона (${item.min}..${item.max})`;
+    badgeEl.classList.add('error');
+    return;
+  }
 
-    const curRaw = computeDynamicValue(cfg, now);
-    const hexPad = item.bytes * 2;
-    const hexStr = '0x' + (curRaw >>> 0).toString(16).toUpperCase().padStart(hexPad, '0');
-    physEl.classList.remove('error');
-    physEl.textContent = `▶ ${item.formatPhysical(curRaw)}  [${hexStr}]`;
-  });
-}, 100);
+  if (minNum > maxNum) {
+    badgeEl.textContent = 'Min > Max';
+    badgeEl.classList.add('error');
+    return;
+  }
+
+  badgeEl.classList.remove('error');
+  badgeEl.textContent = `${item.formatPhysical(minNum)} → ${item.formatPhysical(maxNum)}`;
+}
 
 function renderPidCards() {
   pidGrid.innerHTML = '';
@@ -354,110 +358,100 @@ function renderPidCards() {
   pidCounter.textContent = `Активно PID: ${activeItems.length} / ${ALL_PIDS.length}`;
 
   activeItems.forEach((item) => {
-    const currentRaw = Number(activeValues.get(item.pid));
-    const currentPhys = item.rawToPhys(Number.isFinite(currentRaw) ? currentRaw : item.defaultValue);
-
-    const dynCfg = activeDynamic.get(item.pid) || {
-      mode: 0,
-      min: Number.isFinite(currentRaw) ? currentRaw : item.min,
-      max: item.max,
-      periodMs: 3000
-    };
-    const isDyn = dynCfg.mode > 0;
-    const dynMinPhys = item.rawToPhys(dynCfg.min);
-    const dynMaxPhys = item.rawToPhys(dynCfg.max);
+    const currentVal = activeValues.get(item.pid);
+    const dyn = dynamicConfigs.get(item.pid) || getDefaultDynamic(item, currentVal);
+    dynamicConfigs.set(item.pid, dyn);
+    const isDyn = Number(dyn.mode) > 0;
 
     const card = document.createElement('div');
     card.className = 'pid-card';
 
     card.innerHTML = `
-      <div class="card-header" style="display: flex; align-items: flex-start; justify-content: space-between; gap: 6px;">
-        <div class="card-title-wrap" style="min-width: 0; flex: 1;">
-          <div class="card-badges" style="display: flex; align-items: center; gap: 5px; flex-wrap: nowrap;">
-            <span class="pid-hex-tag" style="flex-shrink: 0;">${item.hex}</span>
-            <span class="pid-bits-tag" style="flex-shrink: 0;">${item.bits}B</span>
-            <span class="pid-name" title="${item.name}" style="white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: 13px;">${item.name}</span>
+      <div class="card-header">
+        <div class="card-title-wrap">
+          <div class="card-badges">
+            <span class="pid-hex-tag">${item.hex}</span>
+            <span class="pid-bits-tag">${item.bits} BIT</span>
+            <span class="pid-name">${item.name}</span>
           </div>
-          <div class="hint" title="Диапазон: ${item.physMin}..${item.physMax} ${item.unit} • ${item.formulaHint}" style="font-size: 11px; margin-top: 3px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">
-            ${item.physMin}..${item.physMax} ${item.unit} • ${item.formulaHint}
-          </div>
+          <span class="hint">Диапазон: ${item.min}..${item.max} • ${item.formulaHint}</span>
         </div>
-        <div style="display: flex; align-items: center; gap: 4px; flex-shrink: 0;">
-          <select id="mode_${item.pid}" title="Режим генерации" style="height: 24px; padding: 1px 4px; font-size: 11px; border-radius: 5px;">
-            <option value="0" ${dynCfg.mode === 0 ? 'selected' : ''}>Static</option>
-            <option value="1" ${dynCfg.mode === 1 ? 'selected' : ''}>Sweep ⇄</option>
-            <option value="2" ${dynCfg.mode === 2 ? 'selected' : ''}>Ramp ↗</option>
-            <option value="3" ${dynCfg.mode === 3 ? 'selected' : ''}>Wave ~</option>
+        <div style="display:flex; align-items:center; gap:6px;">
+          <select id="mode_${item.pid}" class="mode-select" title="Режим генерации значения на ЭБУ">
+            <option value="0" ${dyn.mode === 0 ? 'selected' : ''}>Статика</option>
+            <option value="1" ${dyn.mode === 1 ? 'selected' : ''}>Пила</option>
+            <option value="2" ${dyn.mode === 2 ? 'selected' : ''}>Синус</option>
           </select>
-          <button type="button" class="remove-btn" data-pid="${item.pid}" title="Убрать PID" style="padding: 2px 7px; font-size: 13px; line-height: 1;">×</button>
+          <button type="button" class="remove-btn" data-pid="${item.pid}" title="Убрать PID">×</button>
         </div>
       </div>
 
-      <!-- Статический режим (ввод в физических единицах) -->
-      <div id="static_grp_${item.pid}" class="input-group" style="display: ${isDyn ? 'none' : 'flex'}; align-items: center; gap: 8px; margin-top: 6px;">
-        <input type="number" id="input_${item.pid}" min="${item.physMin}" max="${item.physMax}" step="${item.physStep}" value="${currentPhys}" style="width: 92px; height: 30px; padding: 3px 8px; flex-shrink: 0;">
-        ${!isDyn ? `<span id="phys_${item.pid}" class="phys-badge" style="flex: 1; height: 30px; display: inline-flex; align-items: center; justify-content: center; font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;"></span>` : ''}
+      <div id="static_box_${item.pid}" class="input-group" style="${isDyn ? 'display:none;' : ''}">
+        <input type="number" id="input_${item.pid}" min="${item.min}" max="${item.max}" step="1" value="${currentVal}">
+        <span id="phys_${item.pid}" class="phys-badge"></span>
       </div>
 
-      <!-- Динамический режим (Min / Max в физических единицах + Период + живой предпросмотр) -->
-      <div id="dyn_grp_${item.pid}" style="display: ${isDyn ? 'flex' : 'none'}; flex-direction: column; gap: 6px; margin-top: 6px;">
-        <div style="display: flex; align-items: center; gap: 6px;">
-          <input type="number" id="dyn_min_${item.pid}" min="${item.physMin}" max="${item.physMax}" step="${item.physStep}" value="${dynMinPhys}" title="Min (${item.unit})" placeholder="Min" style="width: 74px; height: 28px; padding: 2px 6px; font-size: 12px;">
-          <span style="font-size: 11px; opacity: 0.7;">→</span>
-          <input type="number" id="dyn_max_${item.pid}" min="${item.physMin}" max="${item.physMax}" step="${item.physStep}" value="${dynMaxPhys}" title="Max (${item.unit})" placeholder="Max" style="width: 74px; height: 28px; padding: 2px 6px; font-size: 12px;">
-          <input type="number" id="dyn_per_${item.pid}" min="0.1" max="65.5" step="0.1" value="${(dynCfg.periodMs / 1000).toFixed(1)}" title="Период цикла (сек)" style="width: 56px; height: 28px; padding: 2px 6px; font-size: 12px;">
-          <span style="font-size: 11px; opacity: 0.7;">с</span>
+      <div id="dyn_box_${item.pid}" class="dyn-controls" style="${isDyn ? '' : 'display:none;'}">
+        <div class="dyn-row">
+          <label class="dyn-field"><span>Min</span><input type="number" id="dyn_min_${item.pid}" min="${item.min}" max="${item.max}" step="1" value="${dyn.min}"></label>
+          <label class="dyn-field"><span>Max</span><input type="number" id="dyn_max_${item.pid}" min="${item.min}" max="${item.max}" step="1" value="${dyn.max}"></label>
+          <label class="dyn-field"><span>Период, мс</span><input type="number" id="dyn_per_${item.pid}" min="100" max="65535" step="100" value="${dyn.periodMs}"></label>
         </div>
-        ${isDyn ? `<span id="phys_${item.pid}" class="phys-badge" style="width: 100%; height: 26px; display: inline-flex; align-items: center; justify-content: center; font-size: 12px;"></span>` : ''}
+        <div id="dyn_phys_${item.pid}" class="phys-badge" style="margin-top:6px;"></div>
       </div>
     `;
 
     pidGrid.appendChild(card);
 
-    const modeSelect = document.getElementById(`mode_${item.pid}`);
+    const modeEl = document.getElementById(`mode_${item.pid}`);
+    const staticBox = document.getElementById(`static_box_${item.pid}`);
+    const dynBox = document.getElementById(`dyn_box_${item.pid}`);
     const inputEl = document.getElementById(`input_${item.pid}`);
     const minEl = document.getElementById(`dyn_min_${item.pid}`);
     const maxEl = document.getElementById(`dyn_max_${item.pid}`);
     const perEl = document.getElementById(`dyn_per_${item.pid}`);
 
-    modeSelect.addEventListener('change', () => {
-      const newMode = Number(modeSelect.value);
+    modeEl.addEventListener('change', () => {
+      const newMode = Number(modeEl.value);
+      dyn.mode = newMode;
       if (newMode === 0) {
-        activeDynamic.delete(item.pid);
+        staticBox.style.display = '';
+        dynBox.style.display = 'none';
+        inputEl.value = minEl.value;
+        activeValues.set(item.pid, inputEl.value);
+        updatePhysicalPreview(item);
       } else {
-        const curRaw = Number(activeValues.get(item.pid));
-        activeDynamic.set(item.pid, {
-          mode: newMode,
-          min: Number.isInteger(curRaw) ? curRaw : item.min,
-          max: item.max,
-          periodMs: 3000
-        });
+        staticBox.style.display = 'none';
+        dynBox.style.display = '';
+        minEl.value = inputEl.value;
+        dyn.min = Number(minEl.value);
+        if (Number(maxEl.value) <= dyn.min) {
+          maxEl.value = Math.min(item.max, dyn.min + Math.max(1, Math.round((item.max - item.min) * 0.1)));
+          dyn.max = Number(maxEl.value);
+        }
+        updateRangePreview(item);
       }
-      renderPidCards();
     });
 
-    if (inputEl) {
-      inputEl.addEventListener('input', () => {
-        updatePhysicalPreview(item);
-      });
-    }
+    inputEl.addEventListener('input', () => {
+      activeValues.set(item.pid, inputEl.value);
+      updatePhysicalPreview(item);
+    });
 
-    const syncDyn = () => {
-      const cfg = activeDynamic.get(item.pid);
-      if (!cfg) return;
-      const pMin = Number(minEl.value);
-      const pMax = Number(maxEl.value);
-      if (Number.isFinite(pMin)) cfg.min = item.physToRaw(pMin);
-      if (Number.isFinite(pMax)) cfg.max = item.physToRaw(pMax);
-      cfg.periodMs = Math.round((parseFloat(perEl.value) || 3) * 1000);
-      activeValues.set(item.pid, cfg.min);
-    };
+    minEl.addEventListener('input', () => {
+      dyn.min = minEl.value;
+      activeValues.set(item.pid, minEl.value);
+      updateRangePreview(item);
+    });
 
-    if (minEl && maxEl && perEl) {
-      minEl.addEventListener('input', syncDyn);
-      maxEl.addEventListener('input', syncDyn);
-      perEl.addEventListener('input', syncDyn);
-    }
+    maxEl.addEventListener('input', () => {
+      dyn.max = maxEl.value;
+      updateRangePreview(item);
+    });
+
+    perEl.addEventListener('input', () => {
+      dyn.periodMs = perEl.value;
+    });
 
     card.querySelector('.remove-btn').addEventListener('click', () => {
       if (activeValues.size <= 1) {
@@ -465,18 +459,191 @@ function renderPidCards() {
         return;
       }
       activeValues.delete(item.pid);
-      activeDynamic.delete(item.pid);
+      dynamicConfigs.delete(item.pid);
       renderPidCards();
       updateAddPidDropdown();
       setStatus(`Параметр ${item.hex} (${item.name}) убран из списка`);
     });
 
-    if (!isDyn) {
+    if (isDyn) {
+      updateRangePreview(item);
+    } else {
       updatePhysicalPreview(item);
     }
   });
 
   updateAddPidDropdown();
+}
+
+// --- Блок Service 03 (Коды неисправностей DTC) ---
+function initDtcPresets() {
+  dtcPresetSelect.innerHTML = '';
+  COMMON_DTCS.forEach((item) => {
+    const opt = document.createElement('option');
+    opt.value = item.code;
+    opt.textContent = `${item.code} — ${item.desc}`;
+    dtcPresetSelect.appendChild(opt);
+  });
+}
+
+function normalizeDtcCode(raw) {
+  return String(raw || '').trim().toUpperCase();
+}
+
+function isValidDtcCode(code) {
+  return /^[PCBU][0-3][0-9A-F]{3}$/.test(code);
+}
+
+function addDtcCode(rawCode) {
+  const code = normalizeDtcCode(rawCode);
+  if (!isValidDtcCode(code)) {
+    setStatus(`Некорректный формат DTC "${rawCode}". Пример: P0300, C0035, B0100, U0100`, 'error');
+    return;
+  }
+  if (activeDtcs.includes(code)) {
+    setStatus(`Ошибка ${code} уже есть в списке активных DTC`, 'error');
+    return;
+  }
+  if (activeDtcs.length >= MAX_DTC_COUNT) {
+    setStatus(`Достигнут лимит ошибок DTC (${MAX_DTC_COUNT} шт.)`, 'error');
+    return;
+  }
+  activeDtcs.push(code);
+  renderDtcList();
+  setStatus(`Добавлен код ошибки ${code}`);
+}
+
+function renderDtcList() {
+  dtcCounter.textContent = `Ошибок DTC: ${activeDtcs.length} / ${MAX_DTC_COUNT}`;
+  dtcList.innerHTML = '';
+
+  if (activeDtcs.length === 0) {
+    dtcList.innerHTML = '<div class="hint">Активных неисправностей нет (Service 03 вернёт 0 ошибок)</div>';
+    return;
+  }
+
+  activeDtcs.forEach((code) => {
+    const preset = COMMON_DTCS.find((d) => d.code === code);
+    const chip = document.createElement('div');
+    chip.className = 'dtc-chip';
+    chip.title = preset ? preset.desc : 'Пользовательский код DTC';
+    chip.innerHTML = `<span>${code}</span> <button type="button" class="dtc-chip-remove" title="Удалить ошибку ${code}">×</button>`;
+    chip.querySelector('.dtc-chip-remove').addEventListener('click', () => {
+      const idx = activeDtcs.indexOf(code);
+      if (idx !== -1) activeDtcs.splice(idx, 1);
+      renderDtcList();
+      setStatus(`Код ошибки ${code} удалён`);
+    });
+    dtcList.appendChild(chip);
+  });
+}
+
+addPresetDtcBtn.addEventListener('click', () => {
+  addDtcCode(dtcPresetSelect.value);
+});
+
+addCustomDtcBtn.addEventListener('click', () => {
+  addDtcCode(dtcCustomInput.value);
+  dtcCustomInput.value = '';
+});
+
+dtcCustomInput.addEventListener('keydown', (e) => {
+  if (e.key === 'Enter') {
+    e.preventDefault();
+    addDtcCode(dtcCustomInput.value);
+    dtcCustomInput.value = '';
+  }
+});
+
+clearDtcBtn.addEventListener('click', () => {
+  activeDtcs.length = 0;
+  renderDtcList();
+  setStatus('Список кодов неисправностей DTC очищен');
+});
+
+// --- Блок Service 09 (Vehicle Information) ---
+function updateS09Counter() {
+  if (!s09Counter) return;
+  let activeCount = 0;
+  s09State.forEach((st) => {
+    if (st.enabled) activeCount++;
+  });
+  s09Counter.textContent = `Активно PID: ${activeCount} / ${ALL_S09_PIDS.length}`;
+}
+
+function updateS09LenBadge(item) {
+  const inputEl = document.getElementById(`s09_input_${item.pid}`);
+  const badgeEl = document.getElementById(`s09_badge_${item.pid}`);
+  if (!inputEl || !badgeEl) return;
+
+  const val = inputEl.value;
+  if (item.type === 'hex') {
+    const cleanLen = val.replace(/\s+/g, '').length;
+    badgeEl.textContent = `${cleanLen}/${item.bytes * 2} HEX`;
+  } else {
+    badgeEl.textContent = `${val.length}/${item.bytes} Б`;
+  }
+}
+
+function renderS09Cards() {
+  if (!s09Grid) return;
+  s09Grid.innerHTML = '';
+
+  ALL_S09_PIDS.forEach((item) => {
+    const st = s09State.get(item.pid);
+    const card = document.createElement('div');
+    card.className = `pid-card${st.enabled ? '' : ' disabled-card'}`;
+
+    card.innerHTML = `
+      <div class="card-header">
+        <div class="card-title-wrap">
+          <div class="card-badges">
+            <span class="pid-hex-tag">${item.hex}</span>
+            <span class="pid-bits-tag">${item.bytes} BYTES • ${item.type.toUpperCase()}</span>
+            <span class="pid-name">${item.name}</span>
+          </div>
+          <span class="hint">${item.hint}</span>
+        </div>
+        <div class="s09-card-controls">
+          <label class="s09-toggle" title="Включить PID в пакет">
+            <input type="checkbox" id="s09_chk_${item.pid}" ${st.enabled ? 'checked' : ''}>
+            Активен
+          </label>
+        </div>
+      </div>
+      <div class="input-group">
+        <input type="text"
+               id="s09_input_${item.pid}"
+               class="s09-input"
+               maxlength="${item.type === 'hex' ? item.bytes * 2 : item.bytes}"
+               value="${st.value}"
+               ${st.enabled ? '' : 'disabled'}>
+        <span id="s09_badge_${item.pid}" class="s09-len-badge"></span>
+      </div>
+    `;
+
+    s09Grid.appendChild(card);
+
+    const chkEl = document.getElementById(`s09_chk_${item.pid}`);
+    const inputEl = document.getElementById(`s09_input_${item.pid}`);
+
+    chkEl.addEventListener('change', () => {
+      st.enabled = chkEl.checked;
+      inputEl.disabled = !st.enabled;
+      card.classList.toggle('disabled-card', !st.enabled);
+      updateS09Counter();
+    });
+
+    inputEl.addEventListener('input', () => {
+      st.value = inputEl.value;
+      inputEl.classList.remove('invalid');
+      updateS09LenBadge(item);
+    });
+
+    updateS09LenBadge(item);
+  });
+
+  updateS09Counter();
 }
 
 addPidBtn.addEventListener('click', () => {
@@ -485,6 +652,7 @@ addPidBtn.addEventListener('click', () => {
   if (!item) return;
 
   activeValues.set(item.pid, item.defaultValue);
+  dynamicConfigs.set(item.pid, getDefaultDynamic(item, item.defaultValue));
   renderPidCards();
   setStatus(`Добавлен параметр ${item.hex} — ${item.name}`);
 });
@@ -495,63 +663,94 @@ resetPidsBtn.addEventListener('click', () => {
   setStatus('Восстановлен базовый набор параметров Service 01 (12 PID)');
 });
 
-// Сбор полной конфигурации: автомобиль + значения PID (пересчёт из физических единиц в сырые SAE J1979)
+// Сбор и валидация полной конфигурации (Авто + Service 01 + Service 03 + Service 09)
 function validateAndCollectSettings() {
   const pids = {};
   const dynamic = {};
   const activeItems = ALL_PIDS.filter((item) => activeValues.has(item.pid));
 
   for (const item of activeItems) {
-    const dynCfg = activeDynamic.get(item.pid);
+    const dyn = dynamicConfigs.get(item.pid) || { mode: 0 };
+    const mode = Number(dyn.mode) || 0;
 
-    if (dynCfg && dynCfg.mode > 0) {
-      const minEl = document.getElementById(`dyn_min_${item.pid}`);
-      const maxEl = document.getElementById(`dyn_max_${item.pid}`);
-      const perEl = document.getElementById(`dyn_per_${item.pid}`);
-
-      const minStr = minEl.value.trim();
-      const maxStr = maxEl.value.trim();
-      const physMinVal = Number(minStr);
-      const physMaxVal = Number(maxStr);
-      const periodMs = Math.round((parseFloat(perEl.value) || 0) * 1000);
-
-      if (
-        minStr === '' || !Number.isFinite(physMinVal) || physMinVal < item.physMin || physMinVal > item.physMax ||
-        maxStr === '' || !Number.isFinite(physMaxVal) || physMaxVal < item.physMin || physMaxVal > item.physMax
-      ) {
-        throw new Error(
-          `Ошибка диапазона Min/Max в "${item.name} (${item.hex})" (допустимо ${item.physMin}..${item.physMax} ${item.unit})`
-        );
-      }
-      if (periodMs < 100 || periodMs > 65535) {
-        throw new Error(`Период в "${item.name} (${item.hex})" должен быть от 0.1 до 65.5 сек`);
-      }
-
-      const rawMin = item.physToRaw(physMinVal);
-      const rawMax = item.physToRaw(physMaxVal);
-
-      pids[item.key] = rawMin;
-      dynamic[item.key] = {
-        mode: dynCfg.mode,
-        min: rawMin,
-        max: rawMax,
-        periodMs
-      };
-    } else {
+    if (mode === 0) {
       const inputEl = document.getElementById(`input_${item.pid}`);
       inputEl.classList.remove('invalid');
 
-      const rawStr = inputEl.value.trim();
-      const physNum = Number(rawStr);
+      const rawValue = inputEl.value.trim();
+      const numValue = Number(rawValue);
 
-      if (rawStr === '' || !Number.isFinite(physNum) || physNum < item.physMin || physNum > item.physMax) {
+      if (
+        rawValue === '' ||
+        !Number.isInteger(numValue) ||
+        numValue < item.min ||
+        numValue > item.max
+      ) {
         inputEl.classList.add('invalid');
         throw new Error(
-          `Ошибка в поле "${item.name} (${item.hex})": введите значение от ${item.physMin} до ${item.physMax} ${item.unit}`
+          `Ошибка в поле "${item.name} (${item.hex})": введите целое число от ${item.min} до ${item.max}`
         );
       }
 
-      pids[item.key] = item.physToRaw(physNum);
+      pids[item.key] = numValue;
+    } else {
+      const minEl = document.getElementById(`dyn_min_${item.pid}`);
+      const maxEl = document.getElementById(`dyn_max_${item.pid}`);
+      const perEl = document.getElementById(`dyn_per_${item.pid}`);
+      minEl.classList.remove('invalid');
+      maxEl.classList.remove('invalid');
+      perEl.classList.remove('invalid');
+
+      const minVal = Number(minEl.value.trim());
+      const maxVal = Number(maxEl.value.trim());
+      const periodMs = Number(perEl.value.trim());
+
+      if (minEl.value.trim() === '' || !Number.isInteger(minVal) || minVal < item.min || minVal > item.max) {
+        minEl.classList.add('invalid');
+        throw new Error(`Ошибка Min в "${item.name} (${item.hex})": диапазон ${item.min}..${item.max}`);
+      }
+      if (maxEl.value.trim() === '' || !Number.isInteger(maxVal) || maxVal < item.min || maxVal > item.max || minVal > maxVal) {
+        maxEl.classList.add('invalid');
+        throw new Error(`Ошибка Max в "${item.name} (${item.hex})": должно быть Min ≤ Max ≤ ${item.max}`);
+      }
+      if (perEl.value.trim() === '' || !Number.isInteger(periodMs) || periodMs < 100 || periodMs > 65535) {
+        perEl.classList.add('invalid');
+        throw new Error(`Ошибка периода в "${item.name} (${item.hex})": допустимо 100..65535 мс`);
+      }
+
+      pids[item.key] = minVal;
+      dynamic[item.key] = { mode, min: minVal, max: maxVal, periodMs };
+    }
+  }
+
+  // Сбор и валидация Service 09 (Vehicle Information)
+  const service09 = {};
+  for (const item of ALL_S09_PIDS) {
+    const st = s09State.get(item.pid);
+    const inputEl = document.getElementById(`s09_input_${item.pid}`);
+    if (inputEl) inputEl.classList.remove('invalid');
+
+    if (!st || !st.enabled) continue;
+
+    const val = inputEl ? inputEl.value : st.value;
+
+    if (item.type === 'hex') {
+      const compact = val.replace(/\s+/g, '');
+      if (!/^[0-9a-fA-F]+$/.test(compact) || compact.length !== item.bytes * 2) {
+        if (inputEl) inputEl.classList.add('invalid');
+        throw new Error(
+          `Service 09 (${item.hex} ${item.name}): введите ровно ${item.bytes * 2} HEX-символов (0–9, A–F)`
+        );
+      }
+      service09[item.key] = compact.toUpperCase();
+    } else {
+      if (!/^[\x20-\x7E]*$/.test(val) || val.length > item.bytes) {
+        if (inputEl) inputEl.classList.add('invalid');
+        throw new Error(
+          `Service 09 (${item.hex} ${item.name}): допускаются только печатные ASCII-символы (до ${item.bytes} байт)`
+        );
+      }
+      service09[item.key] = val;
     }
   }
 
@@ -566,44 +765,43 @@ function validateAndCollectSettings() {
     },
     pids,
     dynamic,
-    dtcs: [...activeDtcs]
+    dtcs: [...activeDtcs],
+    service09
   };
 }
 
-// Загрузка конфигурации из JSON (поддерживает и новый формат с vehicle, и старый)
+// Загрузка конфигурации из JSON или ЭБУ
 function applySettings(loadedData) {
-  console.log('[applySettings] loadedData:', loadedData); // для быстрой проверки в DevTools
-
   if (loadedData.vehicle && loadedData.vehicle.makeCode !== undefined) {
     const code = Number(loadedData.vehicle.makeCode);
     const exists = VEHICLES.some((v) => v.code === code);
     if (exists) {
-      makeSelect.value = String(code);
-      // На случай если value не сработал — выставляем selected вручную
-      Array.from(makeSelect.options).forEach((opt) => {
-        opt.selected = Number(opt.value) === code;
-      });
+      makeSelect.value = code;
       populateModelsForMake(code, loadedData.vehicle.model);
     }
   }
 
   const pidSource = loadedData.pids ? loadedData.pids : loadedData;
+  const dynSource = loadedData.dynamic || {};
   const newMap = new Map();
-
-  // Создаём нормализованную карту по числовому номеру PID (поддерживает и item.key, и "pid = 0xXX", и "0xXX")
-  const parsedByNum = new Map();
-  for (const [rawKey, val] of Object.entries(pidSource)) {
-    const match = String(rawKey).match(/0x([0-9a-fA-F]+)/);
-    if (match) {
-      parsedByNum.set(parseInt(match[1], 16), val);
-    }
-  }
+  const newDynMap = new Map();
 
   for (const item of ALL_PIDS) {
     if (pidSource[item.key] !== undefined) {
-      newMap.set(item.pid, pidSource[item.key]);
-    } else if (parsedByNum.has(item.pid)) {
-      newMap.set(item.pid, parsedByNum.get(item.pid));
+      const val = pidSource[item.key];
+      newMap.set(item.pid, val);
+
+      if (dynSource[item.key] && Number(dynSource[item.key].mode) > 0) {
+        const d = dynSource[item.key];
+        newDynMap.set(item.pid, {
+          mode: Number(d.mode),
+          min: Number(d.min ?? val),
+          max: Number(d.max ?? val),
+          periodMs: Number(d.periodMs ?? 3000)
+        });
+      } else {
+        newDynMap.set(item.pid, getDefaultDynamic(item, val));
+      }
     }
   }
 
@@ -612,42 +810,47 @@ function applySettings(loadedData) {
   }
 
   activeValues.clear();
+  dynamicConfigs.clear();
   newMap.forEach((val, pid) => activeValues.set(pid, val));
-    activeDynamic.clear();
-  if (loadedData.dynamic) {
-    for (const [rawKey, dynObj] of Object.entries(loadedData.dynamic)) {
-      const match = String(rawKey).match(/0x([0-9a-fA-F]+)/);
-      if (match && dynObj && Number(dynObj.mode) > 0) {
-        const pidNum = parseInt(match[1], 16);
-        if (newMap.has(pidNum)) {
-          activeDynamic.set(pidNum, {
-            mode: Number(dynObj.mode),
-            min: Number(dynObj.min),
-            max: Number(dynObj.max),
-            periodMs: Number(dynObj.periodMs) || 3000
-          });
-        }
-      }
-    }
-  }
+  newDynMap.forEach((cfg, pid) => dynamicConfigs.set(pid, cfg));
+  renderPidCards();
 
+  // Восстановление списка ошибок DTC (Service 03)
   activeDtcs.length = 0;
   if (Array.isArray(loadedData.dtcs)) {
-    loadedData.dtcs.slice(0, MAX_DTCS).forEach((c) => activeDtcs.push(String(c).toUpperCase()));
+    loadedData.dtcs.slice(0, MAX_DTC_COUNT).forEach((rawCode) => {
+      const code = normalizeDtcCode(rawCode);
+      if (isValidDtcCode(code) && !activeDtcs.includes(code)) {
+        activeDtcs.push(code);
+      }
+    });
   }
-  renderDtcChips();
-  if (activeDtcs.length > 0 && document.getElementById('service03Accordion')) {
-    document.getElementById('service03Accordion').open = true;
-  }
+  renderDtcList();
 
-  renderPidCards();
+  // Восстановление Service 09 (Vehicle Information)
+  const s09Source = loadedData.service09 || {};
+  ALL_S09_PIDS.forEach((item) => {
+    if (s09Source[item.key] !== undefined) {
+      s09State.set(item.pid, {
+        enabled: true,
+        value: String(s09Source[item.key]).trimEnd()
+      });
+    } else if (loadedData.service09 !== undefined) {
+      const prev = s09State.get(item.pid);
+      s09State.set(item.pid, {
+        enabled: false,
+        value: prev ? prev.value : item.defaultValue.trimEnd()
+      });
+    }
+  });
+  renderS09Cards();
 }
 
 function setTransferButtonsDisabled(state) {
   loadJsonBtn.disabled = state;
   saveJsonBtn.disabled = state;
-  previewBinBtn.disabled = state;
-  saveBinBtn.disabled = state;
+  if (previewBinBtn) previewBinBtn.disabled = state;
+  if (saveBinBtn) saveBinBtn.disabled = state;
   fetchEcuBtn.disabled = state || !isConnected;
   sendBtn.disabled = state || !isConnected;
   connectBtn.disabled = state;
@@ -657,25 +860,10 @@ async function loadPorts() {
   try {
     const ports = await window.api.getPorts();
     portSelect.innerHTML = '';
-
-    ports.forEach((p) => {
+    ports.forEach(p => {
       const opt = document.createElement('option');
       opt.value = p.path;
-
-      // Формируем короткое и эстетичное отображаемое имя
-      let shortLabel = p.friendlyName || p.path;
-      if (p.isEcuEmulator) {
-        shortLabel = `ECU Emulator HW (${p.path})`;
-        opt.selected = true; // Автоматически выбираем наш ЭБУ, если он подключён
-      } else {
-        // Убираем длинную стандартную приписку Windows, если это другой USB-UART
-        shortLabel = shortLabel
-          .replace(/Устройство с последовательным интерфейсом USB/i, 'USB Serial')
-          .replace(/USB Serial Port/i, 'USB Serial');
-      }
-
-      opt.textContent = shortLabel;
-      opt.title = p.friendlyName || p.path; // Полное имя Windows оставляем во всплывающей подсказке
+      opt.textContent = p.friendlyName;
       portSelect.appendChild(opt);
     });
   } catch (err) {
@@ -734,6 +922,129 @@ saveJsonBtn.addEventListener('click', async () => {
   }
 });
 
+if (saveBinBtn) {
+  saveBinBtn.addEventListener('click', async () => {
+    try {
+      const settings = validateAndCollectSettings();
+
+      setTransferButtonsDisabled(true);
+      setStatus('Сборка бинарного файла...');
+
+      const result = await window.api.saveBin(settings);
+
+      if (result.success) {
+        setStatus(`BIN успешно сохранен (${result.byteLength} байт): ${result.filePath}`, 'success');
+      } else if (result.canceled) {
+        setStatus('Сохранение BIN отменено');
+      } else {
+        setStatus(`Ошибка сохранения BIN: ${result.error}`, 'error');
+      }
+    } catch (err) {
+      setStatus(err.message, 'error');
+    } finally {
+      setTransferButtonsDisabled(false);
+    }
+  });
+}
+
+function toHexLine(bytesArr) {
+  return bytesArr.map((b) => b.toString(16).toUpperCase().padStart(2, '0')).join(' ');
+}
+
+let lastRawHexDump = '';
+
+if (previewBinBtn) {
+  previewBinBtn.addEventListener('click', async () => {
+    try {
+      const settings = validateAndCollectSettings();
+      const result = await window.api.previewBin(settings);
+
+      if (!result.success) {
+        setStatus(`Ошибка предпросмотра: ${result.error}`, 'error');
+        return;
+      }
+
+      const bytes = result.bytes;
+      lastRawHexDump = toHexLine(bytes);
+      hexModalTitle.textContent = `HEX-структура файла (всего ${result.totalLength} байт)`;
+
+      const headerBytes = bytes.slice(0, 11);
+      const serviceByte = headerBytes[9];
+      const pidCount = headerBytes[10];
+      const isDynamicV2 = serviceByte === 0x81;
+
+      const parsedLines = [];
+      let offset = 11;
+      for (let i = 0; i < pidCount && offset < bytes.length; i++) {
+        const pidVal = (bytes[offset] << 8) | bytes[offset + 1];
+        const len = bytes[offset + 2];
+        const recLen = isDynamicV2 ? (6 + len * 2) : (3 + len);
+        const record = bytes.slice(offset, offset + recLen);
+        const pidHex = '0x' + pidVal.toString(16).toUpperCase().padStart(4, '0');
+        parsedLines.push(`PID ${pidHex} (${isDynamicV2 ? 'DYN' : `${len}Б`}):  ${toHexLine(record)}`);
+        offset += recLen;
+      }
+
+      // Хвостовой блок Service 03 (DTC)
+      if (offset + 2 <= bytes.length && bytes[offset] === 0x03) {
+        const dtcCount = bytes[offset + 1];
+        const dtcBlock = bytes.slice(offset, offset + 2 + dtcCount * 2);
+        parsedLines.push(`<br><b>Service 03 (${dtcCount} DTC):</b>  ${toHexLine(dtcBlock)}`);
+        offset += 2 + dtcCount * 2;
+      }
+
+      // Хвостовой блок Service 09 (Vehicle Information)
+      if (offset + 2 <= bytes.length && bytes[offset] === 0x09) {
+        const s09Count = bytes[offset + 1];
+        parsedLines.push(`<br><b>Service 09 (${s09Count} PID):</b>  ${toHexLine(bytes.slice(offset, offset + 2))}`);
+        offset += 2;
+        for (let i = 0; i < s09Count && offset + 3 <= bytes.length; i++) {
+          const pidVal = (bytes[offset] << 8) | bytes[offset + 1];
+          const len = bytes[offset + 2];
+          const rec = bytes.slice(offset, offset + 3 + len);
+          const pidHex = '0x' + pidVal.toString(16).toUpperCase().padStart(4, '0');
+          parsedLines.push(`PID ${pidHex} (${len}Б):  ${toHexLine(rec)}`);
+          offset += 3 + len;
+        }
+      }
+
+      hexModalBody.innerHTML = `
+        <div class="hex-section-title">1. Заголовок файла (11 байт: Марка[1] + Модель[8] + Сервис[1] + Кол-во PID[1])</div>
+        <div class="hex-block">${toHexLine(headerBytes)}</div>
+
+        <div class="hex-section-title">2. Записи параметров (${isDynamicV2 ? 'V2 Dynamic' : 'V1 Static'} + DTC + Service 09)</div>
+        <div class="hex-block">${parsedLines.join('<br>')}</div>
+
+        <div class="hex-section-title">3. Полный сплошной дамп (как уйдет в файл)</div>
+        <div class="hex-block">${lastRawHexDump}</div>
+      `;
+
+      hexModal.classList.add('open');
+    } catch (err) {
+      setStatus(err.message, 'error');
+    }
+  });
+}
+
+if (copyHexBtn) {
+  copyHexBtn.addEventListener('click', async () => {
+    if (!lastRawHexDump) return;
+    await navigator.clipboard.writeText(lastRawHexDump);
+    copyHexBtn.textContent = '✅ Скопировано!';
+    setTimeout(() => {
+      copyHexBtn.textContent = '📋 Скопировать все байты';
+    }, 1500);
+  });
+}
+
+if (closeHexModalBtn) closeHexModalBtn.addEventListener('click', () => hexModal.classList.remove('open'));
+if (okHexModalBtn) okHexModalBtn.addEventListener('click', () => hexModal.classList.remove('open'));
+if (hexModal) {
+  hexModal.addEventListener('click', (e) => {
+    if (e.target === hexModal) hexModal.classList.remove('open');
+  });
+}
+
 sendBtn.addEventListener('click', async () => {
   if (!isConnected) {
     setStatus('Ошибка: сначала установите связь с МК!', 'error');
@@ -761,135 +1072,14 @@ sendBtn.addEventListener('click', async () => {
   }
 });
 
-// Сохранить BIN на диск
-saveBinBtn.addEventListener('click', async () => {
-  try {
-    const settings = validateAndCollectSettings();
-
-    setTransferButtonsDisabled(true);
-    setStatus('Сборка бинарного файла...');
-
-    const result = await window.api.saveBin(settings);
-
-    if (result.success) {
-      setStatus(`BIN успешно сохранен (${result.byteLength} байт): ${result.filePath}`, 'success');
-    } else if (result.canceled) {
-      setStatus('Сохранение BIN отменено');
-    } else {
-      setStatus(`Ошибка сохранения BIN: ${result.error}`, 'error');
-    }
-  } catch (err) {
-    setStatus(err.message, 'error');
-  } finally {
-    setTransferButtonsDisabled(false);
-  }
-});
-
-// Форматирование массива байт в HEX-строку
-function toHexLine(bytesArr) {
-  return bytesArr.map((b) => b.toString(16).toUpperCase().padStart(2, '0')).join(' ');
-}
-
-let lastRawHexDump = '';
-
-// Открыть окно HEX-инспектора
-previewBinBtn.addEventListener('click', async () => {
-  try {
-    const settings = validateAndCollectSettings();
-    const result = await window.api.previewBin(settings);
-
-    if (!result.success) {
-      setStatus(`Ошибка предпросмотра: ${result.error}`, 'error');
-      return;
-    }
-
-    const bytes = result.bytes;
-    lastRawHexDump = toHexLine(bytes);
-    hexModalTitle.textContent = `HEX-структура файла (всего ${result.totalLength} байт)`;
-
-    // Разбираем заголовок (11 байт) и записи PID для наглядности
-    const headerBytes = bytes.slice(0, 11);
-    const pidBytes = bytes.slice(11);
-
-    // Построчный разбор записей PID: [PID_Hi, PID_Lo, Len, ...Data...]
-    const isDynamicV2 = headerBytes[9] === 0x81;
-    const modeNames = ['Static', 'Sweep ⇄', 'Ramp ↗', 'Wave ~'];
-    const parsedLines = [];
-    let offset = 0;
-    while (offset < pidBytes.length) {
-      const pidVal = (pidBytes[offset] << 8) | pidBytes[offset + 1];
-      const len = pidBytes[offset + 2];
-      const pidHex = '0x' + pidVal.toString(16).toUpperCase().padStart(4, '0');
-
-      if (!isDynamicV2) {
-        const record = pidBytes.slice(offset, offset + 3 + len);
-        parsedLines.push(`PID ${pidHex} (${len}Б):  ${toHexLine(record)}`);
-        offset += 3 + len;
-      } else {
-        const recLen = 6 + len * 2;
-        const record = pidBytes.slice(offset, offset + recLen);
-        const mode = pidBytes[offset + 3];
-        const perMs = (pidBytes[offset + 4 + len * 2] << 8) | pidBytes[offset + 5 + len * 2];
-        parsedLines.push(`PID ${pidHex} [${modeNames[mode] || mode}, ${(perMs / 1000).toFixed(1)}с]:  ${toHexLine(record)}`);
-        offset += recLen;
-      }
-    }
-
-      let dtcSectionHtml = '';
-    if (offset + 2 <= pidBytes.length && pidBytes[offset] === 0x03) {
-      const dtcCnt = pidBytes[offset + 1];
-      const dtcRecord = pidBytes.slice(offset, offset + 2 + dtcCnt * 2);
-      dtcSectionHtml = `
-        <div class="hex-section-title">3. Блок Service 03 — Коды ошибок DTC (${dtcCnt} шт.: [0x03, Count, DTC_BE...])</div>
-        <div class="hex-block">${toHexLine(dtcRecord)}</div>
-      `;
-    }
-
-    hexModalBody.innerHTML = `
-      <div class="hex-section-title">1. Заголовок файла (11 байт: Марка[1] + Модель[8] + Сервис[1] + Кол-во PID[1])</div>
-      <div class="hex-block">${toHexLine(headerBytes)}</div>
-
-      <div class="hex-section-title">2. Записи PID (${parsedLines.length} шт. — по структуре [PID_Hi, PID_Lo, Len, Value...])</div>
-      <div class="hex-block">${parsedLines.join('<br>')}</div>
-
-      ${dtcSectionHtml}
-
-      <div class="hex-section-title">${dtcSectionHtml ? '4' : '3'}. Полный сплошной дамп</div>
-      <div class="hex-block">${lastRawHexDump}</div>
-    `;
-
-    hexModal.classList.add('open');
-  } catch (err) {
-    setStatus(err.message, 'error');
-  }
-});
-
-copyHexBtn.addEventListener('click', async () => {
-  if (!lastRawHexDump) return;
-  await navigator.clipboard.writeText(lastRawHexDump);
-  copyHexBtn.textContent = '✅ Скопировано!';
-  setTimeout(() => {
-    copyHexBtn.textContent = '📋 Скопировать все байты';
-  }, 1500);
-});
-
-closeHexModalBtn.addEventListener('click', () => hexModal.classList.remove('open'));
-okHexModalBtn.addEventListener('click', () => hexModal.classList.remove('open'));
-hexModal.addEventListener('click', (e) => {
-  if (e.target === hexModal) hexModal.classList.remove('open');
-});
-
-// Запрос списка конфигураций из Flash-памяти МК (используется и при открытии, и после удаления)
-async function openOrRefreshEcuCatalog(isRefreshAfterDelete = false) {
+fetchEcuBtn.addEventListener('click', async () => {
   if (!isConnected) {
     setStatus('Ошибка: сначала установите связь с МК!', 'error');
     return;
   }
 
   setTransferButtonsDisabled(true);
-  if (!isRefreshAfterDelete) {
-    setStatus('Запрос списка конфигураций из Flash ЭБУ (0xAA, 0xBB, 0x06)...');
-  }
+  setStatus('Запрос списка конфигураций из Flash ЭБУ (0xAA, 0xBB, 0x06)...');
 
   try {
     const result = await window.api.fetchEcuCatalog();
@@ -900,25 +1090,19 @@ async function openOrRefreshEcuCatalog(isRefreshAfterDelete = false) {
     }
 
     if (!result.slots || result.slots.length === 0) {
-      ecuCatalogModal.classList.remove('open');
-      setStatus('Во Flash-памяти ЭБУ не осталось сохранённых конфигураций');
+      setStatus('Во Flash-памяти ЭБУ не найдено сохранённых конфигураций', 'error');
       return;
     }
 
     renderEcuCatalogModal(result.slots);
-    if (!isRefreshAfterDelete) {
-      setStatus(`Найдено конфигураций во Flash: ${result.slots.length}. Выберите нужную в окне.`);
-    }
+    setStatus(`Найдено конфигураций во Flash: ${result.slots.length}. Выберите нужную в окне.`);
   } catch (err) {
     setStatus(`Ошибка выгрузки: ${err.message}`, 'error');
   } finally {
     setTransferButtonsDisabled(false);
   }
-}
+});
 
-fetchEcuBtn.addEventListener('click', () => openOrRefreshEcuCatalog(false));
-
-// Отрисовка списка найденных во Flash слотов
 function renderEcuCatalogModal(slots) {
   ecuCatalogTitle.textContent = `Конфигурации во Flash-памяти ЭБУ (${slots.length} шт.)`;
   const listDiv = document.createElement('div');
@@ -939,29 +1123,15 @@ function renderEcuCatalogModal(slots) {
           <div class="hint">Код марки: ${makeCodeHex} • Модель ASCII: "${slot.model}"</div>
         </div>
       </div>
-      <div style="display: flex; align-items: center; gap: 12px;">
-        <div style="text-align: right;">
-          <div class="slot-meta" style="font-weight: 700;">UID: ${slot.uidHex}</div>
-          <div class="hint" style="font-family: monospace;">RSV: [${slot.reservedHex}]</div>
-        </div>
-        <button type="button" class="slot-delete-btn" title="Удалить конфигурацию из Flash"
-          style="padding: 6px 10px; border-radius: 6px; border: 1px solid #dc2626; background: rgba(220, 38, 38, 0.12); color: #ef4444; font-weight: 600; cursor: pointer;">
-          🗑 Delete
-        </button>
+      <div style="text-align: right;">
+        <div class="slot-meta" style="font-weight: 700;">UID: ${slot.uidHex}</div>
+        <div class="hint" style="font-family: monospace;">RSV: [${slot.reservedHex}]</div>
       </div>
     `;
 
-    // Клик по самой строке слота — скачивание
     itemEl.addEventListener('click', () => {
       ecuCatalogModal.classList.remove('open');
       downloadSelectedSlot(slot);
-    });
-
-    // Клик по кнопке Delete — удаление без запуска скачивания
-    const deleteBtn = itemEl.querySelector('.slot-delete-btn');
-    deleteBtn.addEventListener('click', (e) => {
-      e.stopPropagation();
-      deleteSelectedSlot(slot, deleteBtn);
     });
 
     listDiv.appendChild(itemEl);
@@ -972,93 +1142,6 @@ function renderEcuCatalogModal(slots) {
   ecuCatalogModal.classList.add('open');
 }
 
-// Кастомное модальное окно подтверждения вместо системного window.confirm
-function showCustomConfirm({ title = 'Подтверждение', message, confirmText = '🗑 Удалить' }) {
-  return new Promise((resolve) => {
-    const modal = document.getElementById('confirmModal');
-    const titleEl = document.getElementById('confirmModalTitle');
-    const msgEl = document.getElementById('confirmModalMessage');
-    const okBtn = document.getElementById('okConfirmModalBtn');
-    const cancelBtn = document.getElementById('cancelConfirmModalBtn');
-    const closeBtn = document.getElementById('closeConfirmModalBtn');
-
-    titleEl.textContent = title;
-    msgEl.innerHTML = message;
-    okBtn.textContent = confirmText;
-
-    const cleanup = (result) => {
-      modal.classList.remove('open');
-      okBtn.removeEventListener('click', onOk);
-      cancelBtn.removeEventListener('click', onCancel);
-      closeBtn.removeEventListener('click', onCancel);
-      modal.removeEventListener('click', onBackdrop);
-      document.removeEventListener('keydown', onKeyDown);
-      resolve(result);
-    };
-
-    const onOk = () => cleanup(true);
-    const onCancel = () => cleanup(false);
-    const onBackdrop = (e) => {
-      if (e.target === modal) cleanup(false);
-    };
-    const onKeyDown = (e) => {
-      if (e.key === 'Escape') cleanup(false);
-      if (e.key === 'Enter') cleanup(true);
-    };
-
-    okBtn.addEventListener('click', onOk);
-    cancelBtn.addEventListener('click', onCancel);
-    closeBtn.addEventListener('click', onCancel);
-    modal.addEventListener('click', onBackdrop);
-    document.addEventListener('keydown', onKeyDown);
-
-    modal.classList.add('open');
-    cancelBtn.focus(); // Фокус по умолчанию на "Отмена" для безопасности
-  });
-}
-
-// Удаление выбранного слота из Flash ЭБУ
-async function deleteSelectedSlot(slot, btnEl) {
-  const confirmed = await showCustomConfirm({
-    title: 'Удаление конфигурации',
-    message: `Вы действительно хотите удалить <b>SLOT #${slot.slotIndex}</b> (${slot.model}, 
-    UID: <code>${slot.uidHex}</code>) из Flash-памяти ЭБУ?`
-  });
-  if (!confirmed) return;
-
-  // Блокируем все кнопки удаления в списке на время стирания сектора
-  const allDeleteBtns = ecuCatalogBody.querySelectorAll('.slot-delete-btn');
-  allDeleteBtns.forEach((b) => (b.disabled = true));
-  if (btnEl) btnEl.textContent = '⏳...';
-
-  setTransferButtonsDisabled(true);
-  setStatus(`Удаление SLOT #${slot.slotIndex} (${slot.model}) из Flash ЭБУ...`);
-
-  try {
-    const result = await window.api.deleteEcuSlot(slot.slotIndex);
-
-    if (result.success) {
-      if (activeUidHex === slot.uidHex) {
-        activeUidHex = null;
-      }
-      setStatus(`SLOT #${slot.slotIndex} (${slot.model}) успешно удалён из ЭБУ!`, 'success');
-      // Перечитываем каталог с МК, так как индексы оставшихся слотов сдвинулись
-      await openOrRefreshEcuCatalog(true);
-    } else {
-      setStatus(`Ошибка удаления слота: ${result.error}`, 'error');
-      allDeleteBtns.forEach((b) => (b.disabled = false));
-      if (btnEl) btnEl.textContent = '🗑 Delete';
-    }
-  } catch (err) {
-    setStatus(`Ошибка при удалении слота: ${err.message}`, 'error');
-    allDeleteBtns.forEach((b) => (b.disabled = false));
-    if (btnEl) btnEl.textContent = '🗑 Delete';
-  } finally {
-    setTransferButtonsDisabled(false);
-  }
-}
-
-// Скачивание выбранного слота и применение настроек в форму
 async function downloadSelectedSlot(slot) {
   setTransferButtonsDisabled(true);
   setProgress(0);
@@ -1068,8 +1151,8 @@ async function downloadSelectedSlot(slot) {
     const result = await window.api.downloadEcuSlot(slot.slotIndex);
 
     if (result.success) {
-      activeUidHex = slot.uidHex || null;
       applySettings(result.settings);
+      activeUidHex = slot.uidHex || null;
       validateAndCollectSettings();
       setStatus(
         `Конфигурация "${slot.model}" (${result.byteLength} байт) успешно выгружена из ЭБУ!`,
@@ -1092,129 +1175,26 @@ ecuCatalogModal.addEventListener('click', (e) => {
 });
 
 let totalLoggedPackets = 0;
-const MAX_SAVED_LOG_LINES = 5000;
-const logHistory = [];
-let activeUidHex = null;
-
-const logResizer = document.getElementById('logResizer');
-let savedLogDrawerHeight = null;
-
-function syncBodyPaddingForLogDrawer() {
-  if (logDrawer.classList.contains('expanded')) {
-    const h = logDrawer.getBoundingClientRect().height;
-    document.body.style.paddingBottom = `${Math.ceil(h) + 16}px`;
-  } else {
-    document.body.style.paddingBottom = '';
-  }
-}
 
 toggleLogBtn.addEventListener('click', () => {
   const isExpanded = logDrawer.classList.toggle('expanded');
   toggleLogBtn.textContent = isExpanded
     ? '📟 Монитор TX/RX (Свернуть)'
     : '📟 Монитор TX/RX (Развернуть)';
-
-  if (isExpanded) {
-    if (savedLogDrawerHeight) {
-      logDrawer.style.height = `${savedLogDrawerHeight}px`;
-    }
-    if (autoScrollLog.checked) {
-      logConsole.scrollTop = logConsole.scrollHeight;
-    }
-  } else {
-    logDrawer.style.height = '';
-  }
-
-  syncBodyPaddingForLogDrawer();
-});
-
-if (logResizer) {
-  let isResizingLog = false;
-  let startY = 0;
-  let startHeight = 0;
-
-  logResizer.addEventListener('mousedown', (e) => {
-    e.preventDefault();
-    isResizingLog = true;
-    startY = e.clientY;
-
-    if (!logDrawer.classList.contains('expanded')) {
-      logDrawer.classList.add('expanded');
-      toggleLogBtn.textContent = '📟 Монитор TX/RX (Свернуть)';
-    }
-
-    startHeight = logDrawer.getBoundingClientRect().height;
-    logResizer.classList.add('dragging');
-    document.body.style.cursor = 'ns-resize';
-    document.body.style.userSelect = 'none';
-  });
-
-  document.addEventListener('mousemove', (e) => {
-    if (!isResizingLog) return;
-
-    const deltaY = startY - e.clientY;
-    const minHeight = 140;
-    const maxHeight = Math.max(240, window.innerHeight - 100);
-    const newHeight = Math.min(maxHeight, Math.max(minHeight, startHeight + deltaY));
-
-    logDrawer.style.height = `${newHeight}px`;
-    savedLogDrawerHeight = newHeight;
-    syncBodyPaddingForLogDrawer();
-
-    if (autoScrollLog.checked) {
-      logConsole.scrollTop = logConsole.scrollHeight;
-    }
-  });
-
-  document.addEventListener('mouseup', () => {
-    if (!isResizingLog) return;
-    isResizingLog = false;
-    logResizer.classList.remove('dragging');
-    document.body.style.cursor = '';
-    document.body.style.userSelect = '';
-  });
-}
-
-clearLogBtn.addEventListener('click', () => {
-  logConsole.innerHTML = '';
-  totalLoggedPackets = 0;
-  logHistory.length = 0;
-  activeUidHex = null;
-  logCountBadge.textContent = 'Пакетов: 0';
-});
-
-window.api.onSerialLog((entry) => {
-  totalLoggedPackets++;
-  logCountBadge.textContent = `Пакетов: ${totalLoggedPackets}`;
-
-  const line = document.createElement('div');
-  line.className = 'log-line';
-
-  const dirClass = entry.direction === 'TX' ? 'log-dir-tx' : 'log-dir-rx';
-  const arrow = entry.direction === 'TX' ? 'TX →' : 'RX ←';
-  const noteHtml = entry.note ? `<span class="log-note">// ${entry.note}</span>` : '';
-  const plainArrow = entry.direction === 'TX' ? 'TX ->' : 'RX <-';
-  const plainNote = entry.note ? ` // ${entry.note}` : '';
-  logHistory.push(`[${entry.time}] ${plainArrow} (${entry.length}Б) ${entry.hex}${plainNote}`);
-  if (logHistory.length > MAX_SAVED_LOG_LINES) {
-    logHistory.shift();
-  }
-
-  line.innerHTML = `<span class="log-time">[${entry.time}]</span><span class="${dirClass}">${arrow}</span><span class="log-len">(${entry.length}Б)</span><span class="log-hex">${entry.hex}</span>${noteHtml}`;
-
-  logConsole.appendChild(line);
-
-  // Ограничиваем буфер консоли последними 300 записями, чтобы интерфейс не тормозил
-  if (logConsole.children.length > 300) {
-    logConsole.removeChild(logConsole.firstChild);
-  }
-
-  if (autoScrollLog.checked && logDrawer.classList.contains('expanded')) {
+  if (isExpanded && autoScrollLog.checked) {
     logConsole.scrollTop = logConsole.scrollHeight;
   }
 });
 
-  saveLogBtn.addEventListener('click', async () => {
+clearLogBtn.addEventListener('click', () => {
+  logConsole.innerHTML = '';
+  logHistory.length = 0;
+  activeUidHex = null;
+  totalLoggedPackets = 0;
+  logCountBadge.textContent = 'Пакетов: 0';
+});
+
+saveLogBtn.addEventListener('click', async () => {
   if (logHistory.length === 0) {
     setStatus('Лог пуст — сохранять нечего');
     return;
@@ -1254,126 +1234,53 @@ window.api.onSerialLog((entry) => {
   }
 });
 
-const MAX_DTCS = 16;
-const activeDtcs = []; // Хранит строки вида "P0300", "P0171"
+window.api.onSerialLog((entry) => {
+  totalLoggedPackets++;
+  logCountBadge.textContent = `Пакетов: ${totalLoggedPackets}`;
 
-const COMMON_DTCS = [
-  { code: 'P0300', desc: 'Случайные/множественные пропуски зажигания' },
-  { code: 'P0301', desc: 'Пропуски зажигания в цилиндре 1' },
-  { code: 'P0302', desc: 'Пропуски зажигания в цилиндре 2' },
-  { code: 'P0171', desc: 'Слишком бедная смесь (Банк 1)' },
-  { code: 'P0172', desc: 'Слишком богатая смесь (Банк 1)' },
-  { code: 'P0102', desc: 'Низкий уровень сигнала ДМРВ (MAF)' },
-  { code: 'P0113', desc: 'Высокий уровень сигнала датчика темп. впуска (IAT)' },
-  { code: 'P0118', desc: 'Высокий уровень сигнала датчика темп. ОЖ (ECT)' },
-  { code: 'P0122', desc: 'Низкий уровень сигнала ДПДЗ (TPS)' },
-  { code: 'P0134', desc: 'Нет активности датчика кислорода (Банк 1, Датчик 1)' },
-  { code: 'P0420', desc: 'Низкая эффективность катализатора (Банк 1)' },
-  { code: 'P0500', desc: 'Неисправность датчика скорости автомобиля (VSS)' },
-  { code: 'P0562', desc: 'Низкое напряжение бортовой сети' },
-  { code: 'P0606', desc: 'Неисправность процессора ЭБУ (ECM/PCM)' },
-  { code: 'C0034', desc: 'Датчик скорости правого переднего колеса (ABS)' },
-  { code: 'B1000', desc: 'Внутренняя неисправность блока управления кузовом (BCM)' },
-  { code: 'U0100', desc: 'Потеря связи с ЭБУ двигателя (ECM/PCM)' },
-  { code: 'U0121', desc: 'Потеря связи с блоком ABS' }
-];
-
-const presetDtcSelect = document.getElementById('presetDtcSelect');
-const addPresetDtcBtn = document.getElementById('addPresetDtcBtn');
-const customDtcInput = document.getElementById('customDtcInput');
-const addCustomDtcBtn = document.getElementById('addCustomDtcBtn');
-const clearDtcsBtn = document.getElementById('clearDtcsBtn');
-const dtcCounter = document.getElementById('dtcCounter');
-const dtcList = document.getElementById('dtcList');
-
-function initDtcSelector() {
-  if (!presetDtcSelect) return;
-  presetDtcSelect.innerHTML = '';
-  COMMON_DTCS.forEach((d) => {
-    const opt = document.createElement('option');
-    opt.value = d.code;
-    opt.textContent = `${d.code} — ${d.desc}`;
-    presetDtcSelect.appendChild(opt);
-  });
-}
-
-function addDtcCode(rawCode) {
-  const clean = String(rawCode || '').trim().toUpperCase();
-  if (!/^[PCBU][0-3][0-9A-F]{3}$/.test(clean)) {
-    setStatus(`Неверный формат DTC "${rawCode}". Используйте формат P0300, C0034, B1000, U0100`, 'error');
-    return;
-  }
-  if (activeDtcs.includes(clean)) {
-    setStatus(`Код ошибки ${clean} уже добавлен в профиль`, 'error');
-    return;
-  }
-  if (activeDtcs.length >= MAX_DTCS) {
-    setStatus(`Достигнут лимит ошибок DTC (${MAX_DTCS} шт.)`, 'error');
-    return;
-  }
-  activeDtcs.push(clean);
-  renderDtcChips();
-  setStatus(`Добавлен код неисправности ${clean}`);
-}
-
-function renderDtcChips() {
-  if (!dtcList || !dtcCounter) return;
-  dtcCounter.textContent = `Ошибок DTC: ${activeDtcs.length} / ${MAX_DTCS}`;
-  dtcList.innerHTML = '';
-
-  if (activeDtcs.length === 0) {
-    dtcList.innerHTML = `<span class="hint" style="font-size: 12px;">Нет активных кодов неисправностей (Service 03 вернёт 0 ошибок)</span>`;
-    return;
+  const plainArrow = entry.direction === 'TX' ? 'TX ->' : 'RX <-';
+  const plainNote = entry.note ? ` // ${entry.note}` : '';
+  logHistory.push(`[${entry.time}] ${plainArrow} (${entry.length}Б) ${entry.hex}${plainNote}`);
+  if (logHistory.length > MAX_SAVED_LOG_LINES) {
+    logHistory.shift();
   }
 
-  activeDtcs.forEach((code, idx) => {
-    const found = COMMON_DTCS.find((d) => d.code === code);
-    const chip = document.createElement('div');
-    chip.title = found ? found.desc : 'Пользовательский код DTC';
-    chip.style.cssText = 'display: inline-flex; align-items: center; gap: 6px; padding: 5px 10px; border-radius: 6px; border: 1px solid #ef4444; background: rgba(239, 68, 68, 0.12); font-family: monospace; font-weight: 700; font-size: 13px;';
-    chip.innerHTML = `
-      <span style="color: #ef4444;">${code}</span>
-      ${found ? `<span style="font-family: sans-serif; font-weight: 400; font-size: 11px; opacity: 0.85; max-width: 190px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">${found.desc}</span>` : ''}
-      <button type="button" style="border: none; background: transparent; color: #ef4444; font-weight: 700; cursor: pointer; padding: 0 2px; font-size: 14px;">×</button>
-    `;
-    chip.querySelector('button').addEventListener('click', () => {
-      activeDtcs.splice(idx, 1);
-      renderDtcChips();
-    });
-    dtcList.appendChild(chip);
-  });
-}
+  const line = document.createElement('div');
+  line.className = 'log-line';
 
-if (addPresetDtcBtn) {
-  addPresetDtcBtn.addEventListener('click', () => addDtcCode(presetDtcSelect.value));
-}
-if (addCustomDtcBtn) {
-  addCustomDtcBtn.addEventListener('click', () => {
-    addDtcCode(customDtcInput.value);
-    customDtcInput.value = '';
-  });
-}
-if (customDtcInput) {
-  customDtcInput.addEventListener('keydown', (e) => {
-    if (e.key === 'Enter') {
-      e.preventDefault();
-      addDtcCode(customDtcInput.value);
-      customDtcInput.value = '';
-    }
-  });
-}
-if (clearDtcsBtn) {
-  clearDtcsBtn.addEventListener('click', () => {
-    activeDtcs.length = 0;
-    renderDtcChips();
-    setStatus('Список ошибок DTC очищен');
-  });
-}
+  const dirClass = entry.direction === 'TX' ? 'log-dir-tx' : 'log-dir-rx';
+  const arrow = entry.direction === 'TX' ? 'TX →' : 'RX ←';
+  const noteHtml = entry.note ? `<span class="log-note">// ${entry.note}</span>` : '';
 
-initDtcSelector();
-renderDtcChips();
+  line.innerHTML = `<span class="log-time">[${entry.time}]</span><span class="${dirClass}">${arrow}</span><span class="log-len">(${entry.length}Б)</span><span class="log-hex">${entry.hex}</span>${noteHtml}`;
+
+  logConsole.appendChild(line);
+
+  if (logConsole.children.length > 300) {
+    logConsole.removeChild(logConsole.firstChild);
+  }
+
+  if (autoScrollLog.checked && logDrawer.classList.contains('expanded')) {
+    logConsole.scrollTop = logConsole.scrollHeight;
+  }
+});
+
+document.addEventListener('click', (e) => {
+  const btn = e.target.closest('.service-toggle-btn');
+  if (!btn) return;
+
+  const section = btn.closest('.service-section');
+  if (!section) return;
+
+  const collapsed = section.classList.toggle('collapsed');
+  btn.textContent = collapsed ? 'Развернуть' : 'Свернуть';
+  btn.setAttribute('aria-expanded', String(!collapsed));
+});
 
 refreshBtn.addEventListener('click', loadPorts);
 initVehicleSelectors();
+initDtcPresets();
 renderPidCards();
+renderDtcList();
+renderS09Cards();
 loadPorts();

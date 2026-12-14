@@ -2,7 +2,7 @@ const { app, BrowserWindow, ipcMain, dialog } = require('electron');
 const path = require('path');
 const fs = require('fs/promises');
 const { SerialPort } = require('serialport');
-const { SERVICE_01_PIDS } = require('./pids');
+const { SERVICE_01_PIDS, SERVICE_09_PIDS } = require('./pids');
 const { VEHICLE_CATALOG, encodeModelAscii8 } = require('./vehicles');
 
 let mainWindow;
@@ -393,6 +393,26 @@ ipcMain.handle('send-binary', async (_event, settings) => {
   }
 });
 
+function encodeService09Value(item, rawVal) {
+  const buf = Buffer.alloc(item.bytes, item.type === 'ascii' ? 0x20 : 0x00);
+
+  if (item.type === 'hex') {
+    const cleanHex = String(rawVal || '')
+      .replace(/[^0-9a-fA-F]/g, '')
+      .padStart(item.bytes * 2, '0')
+      .slice(0, item.bytes * 2);
+    Buffer.from(cleanHex, 'hex').copy(buf, 0, 0, item.bytes);
+  } else {
+    const cleanAscii = String(rawVal ?? '')
+      .replace(/[^\x20-\x7E]/g, ' ')
+      .slice(0, item.bytes)
+      .padEnd(item.bytes, ' ');
+    buf.write(cleanAscii, 0, item.bytes, 'ascii');
+  }
+
+  return buf;
+}
+
 // Сериализация конфигурации в бинарный буфер для микроконтроллера:
 // [0]      : Код марки (1 байт)
 // [1..8]   : Модель автомобиля в ASCII (8 байт, дополнена пробелами 0x20)
@@ -483,6 +503,26 @@ function buildBinaryPayload(settings) {
       dtcBuf.writeUInt16BE(word, 2 + idx * 2);
     });
     chunks.push(dtcBuf);
+  }
+
+  // 4. Опциональный хвостовой блок Service 09 (Vehicle Information):
+  // [0x09, Count, ...[PID_BE(2Б), Len(1Б), Data(Len Б)]...]
+  const s09Source = settings.service09 || {};
+  const s09Entries = [];
+
+  for (const item of SERVICE_09_PIDS) {
+    if (s09Source[item.key] !== undefined) {
+      const valBuf = encodeService09Value(item, s09Source[item.key]);
+      const entry = Buffer.alloc(3 + item.bytes);
+      entry.writeUInt16BE(item.pid & 0xFFFF, 0);
+      entry.writeUInt8(item.bytes, 2);
+      valBuf.copy(entry, 3);
+      s09Entries.push(entry);
+    }
+  }
+
+  if (s09Entries.length > 0) {
+    chunks.push(Buffer.from([0x09, s09Entries.length]), ...s09Entries);
   }
 
   return Buffer.concat(chunks);
@@ -888,7 +928,7 @@ function parseBinaryPayload(buf) {
     }
   }
 
-    // Проверяем наличие хвостового блока Service 03 (коды ошибок DTC)
+  // Проверяем наличие хвостового блока Service 03 (коды ошибок DTC)
   const dtcs = [];
   if (offset + 2 <= buf.length && buf.readUInt8(offset) === 0x03) {
     const dtcCount = buf.readUInt8(offset + 1);
@@ -901,11 +941,39 @@ function parseBinaryPayload(buf) {
     }
   }
 
+    // Проверяем наличие хвостового блока Service 09 (Vehicle Information)
+  const service09 = {};
+  if (offset + 2 <= buf.length && buf.readUInt8(offset) === 0x09) {
+    const s09Count = buf.readUInt8(offset + 1);
+    offset += 2;
+
+    for (let i = 0; i < s09Count; i++) {
+      if (offset + 3 > buf.length) break;
+      const pidNum = buf.readUInt16BE(offset);
+      const dataLen = buf.readUInt8(offset + 2);
+      offset += 3;
+
+      if (offset + dataLen > buf.length) break;
+
+      const spec = SERVICE_09_PIDS.find((p) => p.pid === pidNum);
+      const pidHex = '0x' + pidNum.toString(16).toUpperCase().padStart(2, '0');
+      const slice = buf.subarray(offset, offset + dataLen);
+
+      if (spec && spec.type === 'hex') {
+        service09[`pid = ${pidHex}`] = slice.toString('hex').toUpperCase();
+      } else {
+        service09[`pid = ${pidHex}`] = slice.toString('ascii').replace(/\s+$/, '');
+      }
+      offset += dataLen;
+    }
+  }
+
   return {
     vehicle: { makeCode, model },
     pids,
     dynamic,
-    dtcs
+    dtcs,
+    service09
   };
 
 }
