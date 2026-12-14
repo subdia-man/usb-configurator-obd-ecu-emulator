@@ -1512,6 +1512,9 @@ let totalLoggedPackets = 0;
 
 toggleLogBtn.addEventListener('click', () => {
   const isExpanded = logDrawer.classList.toggle('expanded');
+  if (!isExpanded) {
+    logDrawer.style.height = ''; // Сбрасываем ручную высоту при сворачивании
+  }
   toggleLogBtn.textContent = isExpanded
     ? '📟 Монитор TX/RX (Свернуть)'
     : '📟 Монитор TX/RX (Развернуть)';
@@ -1519,6 +1522,51 @@ toggleLogBtn.addEventListener('click', () => {
     logConsole.scrollTop = logConsole.scrollHeight;
   }
 });
+
+// --- Растягивание монитора TX/RX по вертикали мышью за верхнюю границу ---
+const logResizer = document.getElementById('logResizer');
+
+if (logResizer && logDrawer) {
+  let isResizingLog = false;
+  let startY = 0;
+  let startHeight = 0;
+
+  logResizer.addEventListener('mousedown', (e) => {
+    // Если монитор был свёрнут, автоматически разворачиваем его при начале перетаскивания
+    if (!logDrawer.classList.contains('expanded')) {
+      logDrawer.classList.add('expanded');
+      toggleLogBtn.textContent = '📟 Монитор TX/RX (Свернуть)';
+    }
+
+    isResizingLog = true;
+    startY = e.clientY;
+    startHeight = logDrawer.getBoundingClientRect().height;
+    logResizer.classList.add('dragging');
+    document.body.style.cursor = 'ns-resize';
+    document.body.style.userSelect = 'none';
+    e.preventDefault();
+  });
+
+  window.addEventListener('mousemove', (e) => {
+    if (!isResizingLog) return;
+
+    // Движение мыши вверх (e.clientY уменьшается) увеличивает высоту монитора
+    const deltaY = startY - e.clientY;
+    const minHeight = 110;
+    const maxHeight = Math.max(220, window.innerHeight - 260);
+    const newHeight = Math.min(maxHeight, Math.max(minHeight, startHeight + deltaY));
+
+    logDrawer.style.height = `${newHeight}px`;
+  });
+
+  window.addEventListener('mouseup', () => {
+    if (!isResizingLog) return;
+    isResizingLog = false;
+    logResizer.classList.remove('dragging');
+    document.body.style.cursor = '';
+    document.body.style.userSelect = '';
+  });
+}
 
 clearLogBtn.addEventListener('click', () => {
   logConsole.innerHTML = '';
@@ -1620,27 +1668,13 @@ window.api.onSerialLog((entry) => {
   const arrow = entry.direction === 'TX' ? 'TX →' : 'RX ←';
   const noteHtml = entry.note ? `<span class="log-note">// ${entry.note}</span>` : '';
 
-function addDtcCode(rawCode) {
-  const clean = String(rawCode || '').trim().toUpperCase();
-  if (!/^[PCBU][0-3][0-9A-F]{3}$/.test(clean)) {
-    setStatus(`Неверный формат DTC "${rawCode}". Используйте формат P0300, C0034, B1000, U0100`, 'error');
-    return;
-  }
-  if (activeDtcs.includes(clean)) {
-    setStatus(`Код ошибки ${clean} уже добавлен в профиль`, 'error');
-    return;
-  }
-  if (activeDtcs.length >= MAX_DTCS) {
-    setStatus(`Достигнут лимит ошибок DTC (${MAX_DTCS} шт.)`, 'error');
-    return;
-  }
-  activeDtcs.push(clean);
-  renderDtcChips();
-  if (activeDtcs.length === 1 && autoFfCheckbox && autoFfCheckbox.checked && !freezeFrameState) {
-  captureFreezeFrameSnapshot(true);
-  }
-  setStatus(`Добавлен код неисправности ${clean}`);
-}
+  line.innerHTML = `
+    <span class="log-time">[${entry.time}]</span>
+    <span class="${dirClass}">${arrow}</span>
+    <span class="log-len">(${entry.length}Б)</span>
+    <span class="log-hex">${entry.hex}</span>
+    ${noteHtml}
+  `;
 
   logConsole.appendChild(line);
 
@@ -1648,67 +1682,12 @@ function addDtcCode(rawCode) {
     logConsole.removeChild(logConsole.firstChild);
   }
 
-  activeDtcs.forEach((code, idx) => {
-    const found = COMMON_DTCS.find((d) => d.code === code);
-    const chip = document.createElement('div');
-    chip.title = found ? found.desc : 'Пользовательский код DTC';
-    chip.style.cssText = 'display: inline-flex; align-items: center; gap: 6px; padding: 5px 10px; border-radius: 6px; border: 1px solid #ef4444; background: rgba(239, 68, 68, 0.12); font-family: monospace; font-weight: 700; font-size: 13px;';
-    chip.innerHTML = `
-      <span style="color: #ef4444;">${code}</span>
-      ${found ? `<span style="font-family: sans-serif; font-weight: 400; font-size: 11px; opacity: 0.85; max-width: 190px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">${found.desc}</span>` : ''}
-      <button type="button" style="border: none; background: transparent; color: #ef4444; font-weight: 700; cursor: pointer; padding: 0 2px; font-size: 14px;">×</button>
-    `;
-    chip.querySelector('button').addEventListener('click', () => {
-      activeDtcs.splice(idx, 1);
-      renderDtcChips();
-      if (activeDtcs.length === 0) clearFreezeFrameSnapshot();
-      else if (freezeFrameState) { freezeFrameState.dtc = activeDtcs[0]; renderFreezeFrameSummary(); }
-    });
-    dtcList.appendChild(chip);
-  });
-})
+  if (autoScrollLog && autoScrollLog.checked) {
+    logConsole.scrollTop = logConsole.scrollHeight;
+  }
+});
 
-if (addPresetDtcBtn) {
-  addPresetDtcBtn.addEventListener('click', () => addDtcCode(presetDtcSelect.value));
-}
-if (addCustomDtcBtn) {
-  addCustomDtcBtn.addEventListener('click', () => {
-    addDtcCode(customDtcInput.value);
-    customDtcInput.value = '';
-  });
-}
-if (customDtcInput) {
-  customDtcInput.addEventListener('keydown', (e) => {
-    if (e.key === 'Enter') {
-      e.preventDefault();
-      addDtcCode(customDtcInput.value);
-      customDtcInput.value = '';
-    }
-  });
-}
-if (clearDtcsBtn) {
-  clearDtcsBtn.addEventListener('click', () => {
-    activeDtcs.length = 0;
-    renderDtcChips();
-    clearFreezeFrameSnapshot();
-    setStatus('Список ошибок DTC очищен');
-  });
-}
-
-if (dtcPresetSelect) {
-  dtcPresetSelect.innerHTML = '';
-  COMMON_DTCS.forEach((item) => {
-    const opt = document.createElement('option');
-    opt.value = item.code;
-    opt.textContent = `${item.code} — ${item.desc}`;
-    dtcPresetSelect.appendChild(opt);
-  });
-}
-
-renderDtcChips();
-renderS09Cards();
-renderFreezeFrameSummary();
-
+// Инициализация интерфейса при запуске приложения
 refreshBtn.addEventListener('click', loadPorts);
 initVehicleSelectors();
 initDtcPresets();

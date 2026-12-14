@@ -46,16 +46,17 @@
 
     * { box-sizing: border-box; }
 
-        body {
+      body {
       font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, sans-serif;
       margin: 0;
       padding: 16px 24px;
       background-color: var(--bg-app);
       color: var(--text-main);
       height: 100vh;
+      max-height: 100vh;
       display: flex;
       flex-direction: column;
-      overflow: hidden;
+      overflow: hidden; /* Запрещаем скролл всего окна — скроллится только средняя часть! */
       transition: background-color 0.2s, color 0.2s;
     }
 
@@ -68,6 +69,12 @@
       color: var(--accent-cyan);
       border: 1px solid rgba(56, 189, 248, 0.3);
       font-weight: 600;
+    }
+
+    .services-scroll-area {
+    flex: 1 1 auto; /* Занимает всё оставшееся место и сжимается при открытии лога */
+    min-height: 0;  /* Критично для работы flex-сжатия и скролла */
+    overflow-y: auto;
     }
 
     /* Неоновый монитор связи с бегущим импульсом */
@@ -283,6 +290,23 @@
       border: 2px solid var(--bg-input);
     }
     .services-scroll-area::-webkit-scrollbar-thumb:hover {
+      background: var(--border-hover);
+    }
+
+    /* Тёмная полоса прокрутки для консоли монитора TX/RX */
+    .log-console::-webkit-scrollbar {
+      width: 8px;
+    }
+    .log-console::-webkit-scrollbar-track {
+      background: #090c12;
+      border-radius: 4px;
+    }
+    .log-console::-webkit-scrollbar-thumb {
+      background: var(--border-color);
+      border-radius: 4px;
+      border: 2px solid #090c12;
+    }
+    .log-console::-webkit-scrollbar-thumb:hover {
       background: var(--border-hover);
     }
 
@@ -568,6 +592,8 @@
     }
     .log-drawer.expanded .log-console {
       display: block;
+      height: 160px;
+      max-height: 25vh; /* Не более четверти высоты окна */
     }
     .log-line { margin-bottom: 2px; word-break: break-all; }
     .log-time { color: #64748b; margin-right: 6px; }
@@ -595,23 +621,22 @@
     background: rgba(59, 130, 246, 0.12);
     }
 
-    /* Фиксируем развёрнутый монитор внизу экрана, чтобы он тянулся строго вверх */
+    /* Развёрнутый монитор остаётся в потоке под панелью кнопок и сжимает только среднюю область сервисов */
+    #logDrawer {
+      flex-shrink: 0;
+    }
+
     #logDrawer.expanded {
-    position: fixed;
-    left: 0;
-    right: 0;
-    bottom: 0;
-    z-index: 900;
-    display: flex;
-    flex-direction: column;
-    height: 280px; /* стартовая высота при открытии кнопкой */
-    box-shadow: 0 -8px 24px rgba(0, 0, 0, 0.35);
+      display: flex;
+      flex-direction: column;
+      height: 220px; /* стартовая высота при открытии кнопкой */
+      box-shadow: 0 -4px 16px rgba(0, 0, 0, 0.25);
     }
 
     #logDrawer.expanded #logConsole {
-    flex: 1 1 auto;
-    height: auto !important;
-    max-height: none !important;
+      flex: 1 1 auto;
+      height: auto !important;
+      max-height: none !important;
     }
     
     /* Двухрядная сетка единой верхней панели */
@@ -854,8 +879,8 @@
     </details>
   </div>
 
-  <!-- Нижняя панель с кнопками (всегда прижата к низу окна) -->
-  <div class="footer-panel">
+  <!-- Нижняя панель с кнопками (всегда прижата над терминалом) -->
+  <div class="footer-panel" style="flex-shrink: 0;">
     <div class="footer-top">
       <div class="actions">
         <button id="loadJsonBtn" type="button">📂 Загрузить JSON</button>
@@ -891,7 +916,6 @@
       </div>
       <div id="logConsole" class="log-console"></div>
     </div>
-  </div>
   
     <!-- Модальное окно HEX-дампа -->
   <div id="hexModal" class="modal-backdrop">
