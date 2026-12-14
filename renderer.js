@@ -54,6 +54,15 @@ const ALL_S09_PIDS = window.SERVICE_09_PIDS || [];
 const s09Grid = document.getElementById('s09Grid');
 const s09Counter = document.getElementById('s09Counter');
 
+// Service 02 (Freeze Frame) элементы
+const ffCounter = document.getElementById('ffCounter');
+const captureFfBtn = document.getElementById('captureFfBtn');
+const clearFfBtn = document.getElementById('clearFfBtn');
+const autoFfCheckbox = document.getElementById('autoFfCheckbox');
+const ffSummaryList = document.getElementById('ffSummaryList');
+
+let freezeFrameState = null; // null либо { dtc: 'P0300' | null, pids: Map<pidNum, rawIntVal> }
+
 const s09State = new Map();
 ALL_S09_PIDS.forEach((item) => {
   s09State.set(item.pid, {
@@ -517,6 +526,15 @@ function addDtcCode(rawCode) {
   }
   activeDtcs.push(code);
   renderDtcList();
+    if (activeDtcs.length === 1 && autoFfCheckbox && autoFfCheckbox.checked && !freezeFrameState) {
+    captureFreezeFrameSnapshot(true);
+  } else {
+    if (freezeFrameState && !freezeFrameState.dtc && activeDtcs.length > 0) {
+      freezeFrameState.dtc = activeDtcs[0];
+      renderFreezeFrameSummary();
+    }
+    setStatus(`Добавлен код ошибки ${code}`);
+  }
   setStatus(`Добавлен код ошибки ${code}`);
 }
 
@@ -539,9 +557,101 @@ function renderDtcList() {
       const idx = activeDtcs.indexOf(code);
       if (idx !== -1) activeDtcs.splice(idx, 1);
       renderDtcList();
+        if (activeDtcs.length === 0) {
+        clearFreezeFrameSnapshot();
+      } else if (freezeFrameState) {
+        freezeFrameState.dtc = activeDtcs[0];
+        renderFreezeFrameSummary();
+      }
+
       setStatus(`Код ошибки ${code} удалён`);
     });
     dtcList.appendChild(chip);
+  });
+}
+
+function captureFreezeFrameSnapshot(isAuto = false) {
+  const snapshotMap = new Map();
+
+  ALL_PIDS.forEach((item) => {
+    if (item.pid === 0x00 || item.pid === 0x02) return;
+    if (!activeValues.has(item.pid)) return;
+
+    const dyn = dynamicConfigs.get(item.pid);
+    const rawCandidate = (dyn && Number(dyn.mode) > 0) ? dyn.min : activeValues.get(item.pid);
+    const numVal = Number(rawCandidate);
+
+    if (Number.isInteger(numVal) && numVal >= item.min && numVal <= item.max) {
+      snapshotMap.set(item.pid, numVal);
+    }
+  });
+
+  if (snapshotMap.size === 0) {
+    if (!isAuto) setStatus('Нет валидных активных PID в Service 01 для снятия снимка', 'error');
+    return;
+  }
+
+  freezeFrameState = {
+    dtc: activeDtcs.length > 0 ? activeDtcs[0] : null,
+    pids: snapshotMap
+  };
+
+  renderFreezeFrameSummary();
+  if (isAuto) {
+    setStatus(`Добавлен код ${activeDtcs[0]} и автоматически снят стоп-кадр (${snapshotMap.size} PID)`);
+  } else {
+    setStatus(`Стоп-кадр (Service 02) зафиксирован: ${snapshotMap.size} PID`, 'success');
+  }
+}
+
+function clearFreezeFrameSnapshot() {
+  freezeFrameState = null;
+  renderFreezeFrameSummary();
+}
+
+function renderFreezeFrameSummary() {
+  if (!ffSummaryList || !ffCounter) return;
+  ffSummaryList.innerHTML = '';
+
+  if (!freezeFrameState || freezeFrameState.pids.size === 0) {
+    ffCounter.textContent = 'Стоп-кадр: пуст';
+    ffSummaryList.innerHTML = '<div class="hint">Стоп-кадр не записан (Service 02 вернёт NO DATA). Нажмите «Снять снимок» или добавьте код ошибки DTC.</div>';
+    return;
+  }
+
+  const totalCount = freezeFrameState.pids.size + (freezeFrameState.dtc ? 1 : 0);
+  ffCounter.textContent = `Стоп-кадр: ${totalCount} PID${freezeFrameState.dtc ? ` (${freezeFrameState.dtc})` : ''}`;
+
+  // Плашка причины сбоя (PID 0x02)
+  const dtcChip = document.createElement('div');
+  dtcChip.className = 'dtc-chip';
+  dtcChip.style.borderColor = '#0284c7';
+  dtcChip.style.color = '#38bdf8';
+  dtcChip.innerHTML = `<span>PID 0x02 DTC: <b>${freezeFrameState.dtc || '0000 (Нет)'}</b></span>`;
+  ffSummaryList.appendChild(dtcChip);
+
+  // Плашки зафиксированных параметров
+  freezeFrameState.pids.forEach((rawVal, pidNum) => {
+    const item = ALL_PIDS.find((p) => p.pid === pidNum);
+    if (!item) return;
+
+    const chip = document.createElement('div');
+    chip.className = 'dtc-chip';
+    chip.style.borderColor = 'var(--border-color, #2a3241)';
+    chip.style.color = 'inherit';
+    chip.innerHTML = `<span style="opacity:0.75;">${item.hex}</span> <span>${item.formatPhysical(rawVal)}</span>`;
+    ffSummaryList.appendChild(chip);
+  });
+}
+
+if (captureFfBtn) {
+  captureFfBtn.addEventListener('click', () => captureFreezeFrameSnapshot(false));
+}
+
+if (clearFfBtn) {
+  clearFfBtn.addEventListener('click', () => {
+    clearFreezeFrameSnapshot();
+    setStatus('Стоп-кадр (Service 02) очищен');
   });
 }
 
@@ -565,6 +675,7 @@ dtcCustomInput.addEventListener('keydown', (e) => {
 clearDtcBtn.addEventListener('click', () => {
   activeDtcs.length = 0;
   renderDtcList();
+  clearFreezeFrameSnapshot();
   setStatus('Список кодов неисправностей DTC очищен');
 });
 
@@ -764,6 +875,21 @@ function validateAndCollectSettings() {
   const makeCode = Number(makeSelect.value);
   const vehicleObj = VEHICLES.find((v) => v.code === makeCode);
 
+  let freezeFrame = null;
+  if (freezeFrameState && freezeFrameState.pids.size > 0) {
+    const ffPidsObj = {};
+    freezeFrameState.pids.forEach((val, pidNum) => {
+      const item = ALL_PIDS.find((p) => p.pid === pidNum);
+      if (item) {
+        ffPidsObj[item.key] = val;
+      }
+    });
+    freezeFrame = {
+      dtc: freezeFrameState.dtc || (activeDtcs[0] || null),
+      pids: ffPidsObj
+    };
+  }
+
   return {
     vehicle: {
       makeCode,
@@ -773,8 +899,10 @@ function validateAndCollectSettings() {
     pids,
     dynamic,
     dtcs: [...activeDtcs],
-    service09
+    service09,
+    freezeFrame
   };
+
 }
 
 // Загрузка конфигурации из JSON или ЭБУ
@@ -851,6 +979,21 @@ function applySettings(loadedData) {
     }
   });
   renderS09Cards();
+    // Восстановление Service 02 (Freeze Frame)
+  if (loadedData.freezeFrame && loadedData.freezeFrame.pids) {
+    const restoredMap = new Map();
+    for (const item of ALL_PIDS) {
+      if (loadedData.freezeFrame.pids[item.key] !== undefined) {
+        restoredMap.set(item.pid, Number(loadedData.freezeFrame.pids[item.key]));
+      }
+    }
+    freezeFrameState = restoredMap.size > 0
+      ? { dtc: loadedData.freezeFrame.dtc || null, pids: restoredMap }
+      : null;
+  } else {
+    freezeFrameState = null;
+  }
+  renderFreezeFrameSummary();
 }
 
 function setTransferButtonsDisabled(state) {
@@ -1011,6 +1154,21 @@ if (previewBinBtn) {
           const rec = bytes.slice(offset, offset + 3 + len);
           const pidHex = '0x' + pidVal.toString(16).toUpperCase().padStart(4, '0');
           parsedLines.push(`PID ${pidHex} (${len}Б):  ${toHexLine(rec)}`);
+          offset += 3 + len;
+        }
+      }
+
+      // Хвостовой блок Service 02 (Freeze Frame)
+      if (offset + 2 <= bytes.length && bytes[offset] === 0x02) {
+        const ffCount = bytes[offset + 1];
+        parsedLines.push(`<br><b>Service 02 — Freeze Frame (${ffCount} PID):</b>  ${toHexLine(bytes.slice(offset, offset + 2))}`);
+        offset += 2;
+        for (let i = 0; i < ffCount && offset + 3 <= bytes.length; i++) {
+          const pidVal = (bytes[offset] << 8) | bytes[offset + 1];
+          const len = bytes[offset + 2];
+          const rec = bytes.slice(offset, offset + 3 + len);
+          const pidHex = '0x' + pidVal.toString(16).toUpperCase().padStart(4, '0');
+          parsedLines.push(`FF PID ${pidHex} (${len}Б):  ${toHexLine(rec)}`);
           offset += 3 + len;
         }
       }
@@ -1290,4 +1448,5 @@ initDtcPresets();
 renderPidCards();
 renderDtcList();
 renderS09Cards();
+renderFreezeFrameSummary();
 loadPorts();
