@@ -106,13 +106,31 @@ const COMMON_DTCS = [
   { code: 'U0121', desc: 'Потеря связи с блоком управления ABS' }
 ];
 
-function getDefaultDynamic(item, baseVal) {
-  const minBound = Number.isFinite(Number(item.min)) ? Number(item.min) : 0;
-  const maxBound = Number.isFinite(Number(item.max)) ? Number(item.max) : 255;
-  const parsed = Number(baseVal);
-  const num = Number.isFinite(parsed)
-    ? parsed
-    : (Number.isFinite(Number(item.defaultValue)) ? Number(item.defaultValue) : minBound);
+// Service 02 (Freeze Frame)
+const ffCounter = document.getElementById('ffCounter');
+const captureFfBtn = document.getElementById('captureFfBtn');
+const clearFfBtn = document.getElementById('clearFfBtn');
+const autoFfCheckbox = document.getElementById('autoFfCheckbox');
+const ffSummaryList = document.getElementById('ffSummaryList');
+let freezeFrameState = null; // null | { dtc: string | null, pids: Map<pidNum, rawVal> }
+
+// Service 09 (Vehicle Information)
+const ALL_S09_PIDS = window.SERVICE_09_PIDS || [];
+const s09Grid = document.getElementById('s09Grid');
+const s09Counter = document.getElementById('s09Counter');
+const s09State = new Map();
+ALL_S09_PIDS.forEach((item) => {
+  s09State.set(item.pid, {
+    enabled: item.defaultVisible,
+    value: item.defaultValue.trimEnd()
+  });
+});
+
+function computeDynamicValue(cfg, elapsedMs) {
+  const min = Number(cfg.min);
+  const max = Number(cfg.max);
+  const period = Math.max(100, Number(cfg.periodMs) || 3000);
+  const phase = (elapsedMs % period) / period; // 0.0 .. 1.0
 
   const step = Math.max(1, Math.round((maxBound - minBound) * 0.1));
   return {
@@ -374,10 +392,18 @@ function renderPidCards() {
   pidCounter.textContent = `Активно PID: ${activeItems.length} / ${ALL_PIDS.length}`;
 
   activeItems.forEach((item) => {
-    const currentVal = activeValues.get(item.pid);
-    const dyn = dynamicConfigs.get(item.pid) || getDefaultDynamic(item, currentVal);
-    dynamicConfigs.set(item.pid, dyn);
+    const rawVal = Number(activeValues.get(item.pid) ?? item.defaultValue);
+    const dyn = activeDynamic.get(item.pid) || {
+      mode: 0,
+      min: rawVal,
+      max: Math.min(item.max, rawVal + Math.max(1, Math.round((item.max - item.min) * 0.1))),
+      periodMs: 3000
+    };
     const isDyn = Number(dyn.mode) > 0;
+    const physVal = item.rawToPhys(rawVal);
+    const physMinVal = item.rawToPhys(dyn.min);
+    const physMaxVal = item.rawToPhys(dyn.max);
+    const periodSec = ((Number(dyn.periodMs) || 3000) / 1000).toFixed(1);
 
     const card = document.createElement('div');
     card.className = 'pid-card';
@@ -387,34 +413,37 @@ function renderPidCards() {
         <div class="card-title-wrap">
           <div class="card-badges">
             <span class="pid-hex-tag">${item.hex}</span>
-            <span class="pid-bits-tag">${item.bits} BIT</span>
+            <span class="pid-bits-tag">${item.bits}B</span>
             <span class="pid-name">${item.name}</span>
           </div>
-          <span class="hint">Диапазон: ${item.min}..${item.max} • ${item.formulaHint}</span>
+          <span class="hint">Диапазон: ${item.physMin}..${item.physMax} ${item.unit} • ${item.formulaHint}</span>
         </div>
         <div style="display:flex; align-items:center; gap:6px;">
-          <select id="mode_${item.pid}" class="mode-select" title="Режим генерации значения на ЭБУ">
-            <option value="0" ${dyn.mode === 0 ? 'selected' : ''}>Статика</option>
-            <option value="1" ${dyn.mode === 1 ? 'selected' : ''}>Пила</option>
-            <option value="2" ${dyn.mode === 2 ? 'selected' : ''}>Синус</option>
+          <select id="mode_${item.pid}" class="mode-select" title="Режим генерации сигнала на ЭБУ">
+            <option value="0" ${Number(dyn.mode) === 0 ? 'selected' : ''}>Static</option>
+            <option value="1" ${Number(dyn.mode) === 1 ? 'selected' : ''}>Sweep ⇄</option>
+            <option value="2" ${Number(dyn.mode) === 2 ? 'selected' : ''}>Ramp ↗</option>
+            <option value="3" ${Number(dyn.mode) === 3 ? 'selected' : ''}>Wave ~</option>
           </select>
           <button type="button" class="remove-btn" data-pid="${item.pid}" title="Убрать PID">×</button>
         </div>
       </div>
 
       <div id="static_box_${item.pid}" class="input-group" style="${isDyn ? 'display:none;' : ''}">
-        <input type="number" id="input_${item.pid}" min="${item.min}" max="${item.max}" step="1" value="${currentVal}">
-        <span id="phys_${item.pid}" class="phys-badge"></span>
+        <input type="number" id="input_${item.pid}" min="${item.physMin}" max="${item.physMax}" step="${item.physStep}" value="${physVal}">
       </div>
 
       <div id="dyn_box_${item.pid}" class="dyn-controls" style="${isDyn ? '' : 'display:none;'}">
-        <div class="dyn-row">
-          <label class="dyn-field"><span>Min</span><input type="number" id="dyn_min_${item.pid}" min="${item.min}" max="${item.max}" step="1" value="${dyn.min}"></label>
-          <label class="dyn-field"><span>Max</span><input type="number" id="dyn_max_${item.pid}" min="${item.min}" max="${item.max}" step="1" value="${dyn.max}"></label>
-          <label class="dyn-field"><span>Период, мс</span><input type="number" id="dyn_per_${item.pid}" min="100" max="65535" step="100" value="${dyn.periodMs}"></label>
+        <div class="dyn-row" style="display:flex; align-items:center; gap:6px;">
+          <input type="number" id="dyn_min_${item.pid}" min="${item.physMin}" max="${item.physMax}" step="${item.physStep}" value="${physMinVal}" title="Min (${item.unit})" style="flex:1; min-width:0;">
+          <span style="opacity:0.6;">→</span>
+          <input type="number" id="dyn_max_${item.pid}" min="${item.physMin}" max="${item.physMax}" step="${item.physStep}" value="${physMaxVal}" title="Max (${item.unit})" style="flex:1; min-width:0;">
+          <input type="number" id="dyn_per_${item.pid}" min="0.1" max="65.5" step="0.1" value="${periodSec}" title="Период, сек" style="width:68px;">
+          <span style="font-size:11.5px; opacity:0.7;">с</span>
         </div>
-        <div id="dyn_phys_${item.pid}" class="phys-badge" style="margin-top:6px;"></div>
       </div>
+
+      <span id="phys_${item.pid}" class="phys-badge" style="margin-top:6px; display:inline-block;"></span>
     `;
 
     pidGrid.appendChild(card);
@@ -426,48 +455,55 @@ function renderPidCards() {
     const minEl = document.getElementById(`dyn_min_${item.pid}`);
     const maxEl = document.getElementById(`dyn_max_${item.pid}`);
     const perEl = document.getElementById(`dyn_per_${item.pid}`);
+    const physEl = document.getElementById(`phys_${item.pid}`);
+
+    const syncDynCfg = () => {
+      const pMin = Number(minEl.value);
+      const pMax = Number(maxEl.value);
+      const perSec = parseFloat(String(perEl.value).replace(',', '.'));
+      const periodMs = Number.isFinite(perSec) ? Math.round(perSec * 1000) : 3000;
+
+      if (!Number.isFinite(pMin) || !Number.isFinite(pMax) || pMin < item.physMin || pMax > item.physMax) {
+        physEl.textContent = `Вне диапазона (${item.physMin}..${item.physMax} ${item.unit})`;
+        physEl.classList.add('error');
+        return;
+      }
+
+      const rMin = item.physToRaw(pMin);
+      const rMax = item.physToRaw(pMax);
+      activeValues.set(item.pid, rMin);
+      activeDynamic.set(item.pid, {
+        mode: Number(modeEl.value),
+        min: rMin,
+        max: rMax,
+        periodMs
+      });
+    };
 
     modeEl.addEventListener('change', () => {
       const newMode = Number(modeEl.value);
-      dyn.mode = newMode;
       if (newMode === 0) {
         staticBox.style.display = '';
         dynBox.style.display = 'none';
+        activeDynamic.delete(item.pid);
         inputEl.value = minEl.value;
-        activeValues.set(item.pid, inputEl.value);
         updatePhysicalPreview(item);
       } else {
         staticBox.style.display = 'none';
         dynBox.style.display = '';
         minEl.value = inputEl.value;
-        dyn.min = Number(minEl.value);
-        if (Number(maxEl.value) <= dyn.min) {
-          maxEl.value = Math.min(item.max, dyn.min + Math.max(1, Math.round((item.max - item.min) * 0.1)));
-          dyn.max = Number(maxEl.value);
+        const curPhys = Number(inputEl.value);
+        if (Number(maxEl.value) <= curPhys) {
+          maxEl.value = Math.min(item.physMax, Number((curPhys + (item.physMax - item.physMin) * 0.1).toFixed(item.decimals)));
         }
-        updateRangePreview(item);
+        syncDynCfg();
       }
     });
 
-    inputEl.addEventListener('input', () => {
-      activeValues.set(item.pid, inputEl.value);
-      updatePhysicalPreview(item);
-    });
-
-    minEl.addEventListener('input', () => {
-      dyn.min = minEl.value;
-      activeValues.set(item.pid, minEl.value);
-      updateRangePreview(item);
-    });
-
-    maxEl.addEventListener('input', () => {
-      dyn.max = maxEl.value;
-      updateRangePreview(item);
-    });
-
-    perEl.addEventListener('input', () => {
-      dyn.periodMs = perEl.value;
-    });
+    inputEl.addEventListener('input', () => updatePhysicalPreview(item));
+    minEl.addEventListener('input', syncDynCfg);
+    maxEl.addEventListener('input', syncDynCfg);
+    perEl.addEventListener('input', syncDynCfg);
 
     card.querySelector('.remove-btn').addEventListener('click', () => {
       if (activeValues.size <= 1) {
@@ -482,7 +518,7 @@ function renderPidCards() {
     });
 
     if (isDyn) {
-      updateRangePreview(item);
+      syncDynCfg();
     } else {
       updatePhysicalPreview(item);
     }
@@ -781,7 +817,160 @@ resetPidsBtn.addEventListener('click', () => {
   setStatus('Восстановлен базовый набор параметров Service 01 (12 PID)');
 });
 
-// Сбор и валидация полной конфигурации (Авто + Service 01 + Service 03 + Service 09)
+function captureFreezeFrameSnapshot(isAuto = false) {
+  const snapshotMap = new Map();
+
+  ALL_PIDS.forEach((item) => {
+    if (item.pid === 0x00 || item.pid === 0x02) return;
+    if (!activeValues.has(item.pid)) return;
+
+    const dyn = activeDynamic.get(item.pid);
+    const rawVal = (dyn && dyn.mode > 0) ? Number(dyn.min) : Number(activeValues.get(item.pid));
+    if (Number.isInteger(rawVal) && rawVal >= item.min && rawVal <= item.max) {
+      snapshotMap.set(item.pid, rawVal);
+    }
+  });
+
+  if (snapshotMap.size === 0) {
+    if (!isAuto) setStatus('Нет валидных активных PID в Service 01 для снятия снимка', 'error');
+    return;
+  }
+
+  freezeFrameState = {
+    dtc: activeDtcs.length > 0 ? activeDtcs[0] : null,
+    pids: snapshotMap
+  };
+
+  renderFreezeFrameSummary();
+  setStatus(
+    isAuto
+      ? `Добавлен код ${activeDtcs[0]} и автоматически снят стоп-кадр (${snapshotMap.size} PID)`
+    'success'
+      : `Стоп-кадр (Service 02) зафиксирован: ${snapshotMap.size} PID`,
+  );
+}
+
+function clearFreezeFrameSnapshot() {
+  freezeFrameState = null;
+  renderFreezeFrameSummary();
+}
+
+function renderFreezeFrameSummary() {
+  if (!ffSummaryList || !ffCounter) return;
+  ffSummaryList.innerHTML = '';
+
+  if (!freezeFrameState || freezeFrameState.pids.size === 0) {
+    ffCounter.textContent = 'Стоп-кадр: пуст';
+    ffSummaryList.innerHTML = '<span class="hint" style="font-size: 12px;">Стоп-кадр не записан (Service 02 вернёт NO DATA). Нажмите «Снять снимок» или добавьте код ошибки DTC.</span>';
+    return;
+  }
+
+  const totalCount = freezeFrameState.pids.size + (freezeFrameState.dtc ? 1 : 0);
+  ffCounter.textContent = `Стоп-кадр: ${totalCount} PID${freezeFrameState.dtc ? ` (${freezeFrameState.dtc})` : ''}`;
+
+  const dtcChip = document.createElement('div');
+  dtcChip.className = 'ff-chip ff-dtc-trigger';
+  dtcChip.innerHTML = `<span>PID 0x02 DTC: <b>${freezeFrameState.dtc || '0000 (Нет)'}</b></span>`;
+  ffSummaryList.appendChild(dtcChip);
+
+  freezeFrameState.pids.forEach((rawVal, pidNum) => {
+    const item = ALL_PIDS.find((p) => p.pid === pidNum);
+    if (!item) return;
+
+    const chip = document.createElement('div');
+    chip.className = 'ff-chip';
+    chip.innerHTML = `<span style="opacity:0.75;">${item.hex}</span> <span>${item.formatPhysical(rawVal)}</span>`;
+    ffSummaryList.appendChild(chip);
+  });
+}
+
+if (captureFfBtn) captureFfBtn.addEventListener('click', () => captureFreezeFrameSnapshot(false));
+if (clearFfBtn) {
+  clearFfBtn.addEventListener('click', () => {
+    clearFreezeFrameSnapshot();
+    setStatus('Стоп-кадр (Service 02) очищен');
+  });
+
+}
+function updateS09Counter() {
+  if (!s09Counter) return;
+  let activeCount = 0;
+  s09State.forEach((st) => { if (st.enabled) activeCount++; });
+  s09Counter.textContent = `Активно PID: ${activeCount} / ${ALL_S09_PIDS.length}`;
+}
+
+function updateS09LenBadge(item) {
+  const inputEl = document.getElementById(`s09_input_${item.pid}`);
+  const badgeEl = document.getElementById(`s09_badge_${item.pid}`);
+  if (!inputEl || !badgeEl) return;
+  const val = inputEl.value;
+  badgeEl.textContent = item.type === 'hex'
+    ? `${val.replace(/\s+/g, '').length}/${item.bytes * 2} HEX`
+    : `${val.length}/${item.bytes} Б`;
+}
+
+function renderS09Cards() {
+  if (!s09Grid) return;
+  s09Grid.innerHTML = '';
+
+  ALL_S09_PIDS.forEach((item) => {
+    const st = s09State.get(item.pid);
+    const card = document.createElement('div');
+    card.className = `pid-card${st.enabled ? '' : ' disabled-card'}`;
+
+    card.innerHTML = `
+      <div class="card-header">
+        <div class="card-title-wrap">
+          <div class="card-badges">
+            <span class="pid-hex-tag">${item.hex}</span>
+            <span class="pid-bits-tag">${item.bytes} BYTES • ${item.type.toUpperCase()}</span>
+            <span class="pid-name">${item.name}</span>
+          </div>
+          <span class="hint">${item.hint}</span>
+        </div>
+        <div class="s09-card-controls">
+          <label class="s09-toggle" title="Включить PID в пакет">
+            <input type="checkbox" id="s09_chk_${item.pid}" ${st.enabled ? 'checked' : ''}>
+            Активен
+          </label>
+        </div>
+      </div>
+      <div class="input-group">
+        <input type="text"
+               id="s09_input_${item.pid}"
+               maxlength="${item.type === 'hex' ? item.bytes * 2 : item.bytes}"
+               class="s09-input"
+               value="${st.value}"
+               ${st.enabled ? '' : 'disabled'}>
+        <span id="s09_badge_${item.pid}" class="s09-len-badge"></span>
+      </div>
+    `;
+
+    s09Grid.appendChild(card);
+
+    const chkEl = document.getElementById(`s09_chk_${item.pid}`);
+    const inputEl = document.getElementById(`s09_input_${item.pid}`);
+
+    chkEl.addEventListener('change', () => {
+      st.enabled = chkEl.checked;
+      inputEl.disabled = !st.enabled;
+      card.classList.toggle('disabled-card', !st.enabled);
+      updateS09Counter();
+    });
+
+      st.value = inputEl.value;
+    inputEl.addEventListener('input', () => {
+      inputEl.classList.remove('invalid');
+      updateS09LenBadge(item);
+    });
+
+    updateS09LenBadge(item);
+  });
+
+  updateS09Counter();
+}
+
+// Сбор полной конфигурации: автомобиль + значения PID (пересчёт из физических единиц в сырые SAE J1979)
 function validateAndCollectSettings() {
   const pids = {};
   const dynamic = {};
@@ -875,14 +1064,36 @@ function validateAndCollectSettings() {
   const makeCode = Number(makeSelect.value);
   const vehicleObj = VEHICLES.find((v) => v.code === makeCode);
 
+    const service09 = {};
+  for (const item of ALL_S09_PIDS) {
+    const st = s09State.get(item.pid);
+    const inputEl = document.getElementById(`s09_input_${item.pid}`);
+    if (inputEl) inputEl.classList.remove('invalid');
+    if (!st || !st.enabled) continue;
+
+    const val = inputEl ? inputEl.value : st.value;
+    if (item.type === 'hex') {
+      const compact = val.replace(/\s+/g, '');
+      if (!/^[0-9a-fA-F]+$/.test(compact) || compact.length !== item.bytes * 2) {
+        if (inputEl) inputEl.classList.add('invalid');
+        throw new Error(`Service 09 (${item.hex} ${item.name}): введите ровно ${item.bytes * 2} HEX-символов (0–9, A–F)`);
+      }
+      service09[item.key] = compact.toUpperCase();
+    } else {
+      if (!/^[\x20-\x7E]*$/.test(val) || val.length > item.bytes) {
+        if (inputEl) inputEl.classList.add('invalid');
+        throw new Error(`Service 09 (${item.hex} ${item.name}): допускаются только печатные ASCII-символы (до ${item.bytes} байт)`);
+      }
+      service09[item.key] = val;
+    }
+  }
+
   let freezeFrame = null;
-  if (freezeFrameState && freezeFrameState.pids.size > 0) {
     const ffPidsObj = {};
+  if (freezeFrameState && freezeFrameState.pids.size > 0) {
     freezeFrameState.pids.forEach((val, pidNum) => {
       const item = ALL_PIDS.find((p) => p.pid === pidNum);
-      if (item) {
-        ffPidsObj[item.key] = val;
-      }
+      if (item) ffPidsObj[item.key] = val;
     });
     freezeFrame = {
       dtc: freezeFrameState.dtc || (activeDtcs[0] || null),
@@ -993,6 +1204,32 @@ function applySettings(loadedData) {
   } else {
     freezeFrameState = null;
   }
+
+    const s09Source = loadedData.service09 || {};
+  ALL_S09_PIDS.forEach((item) => {
+    if (s09Source[item.key] !== undefined) {
+      s09State.set(item.pid, { enabled: true, value: String(s09Source[item.key]).trimEnd() });
+    } else if (loadedData.service09 !== undefined) {
+      const prev = s09State.get(item.pid);
+      s09State.set(item.pid, { enabled: false, value: prev ? prev.value : item.defaultValue.trimEnd() });
+    }
+  });
+  renderS09Cards();
+
+  if (loadedData.freezeFrame && loadedData.freezeFrame.pids) {
+    const restoredMap = new Map();
+    for (const item of ALL_PIDS) {
+      if (loadedData.freezeFrame.pids[item.key] !== undefined) {
+        restoredMap.set(item.pid, Number(loadedData.freezeFrame.pids[item.key]));
+      }
+    }
+    freezeFrameState = restoredMap.size > 0
+      ? { dtc: loadedData.freezeFrame.dtc || null, pids: restoredMap }
+      : null;
+  } else {
+    freezeFrameState = null;
+  }
+  renderPidCards();
   renderFreezeFrameSummary();
 }
 
@@ -1417,7 +1654,27 @@ window.api.onSerialLog((entry) => {
   const arrow = entry.direction === 'TX' ? 'TX →' : 'RX ←';
   const noteHtml = entry.note ? `<span class="log-note">// ${entry.note}</span>` : '';
 
-  line.innerHTML = `<span class="log-time">[${entry.time}]</span><span class="${dirClass}">${arrow}</span><span class="log-len">(${entry.length}Б)</span><span class="log-hex">${entry.hex}</span>${noteHtml}`;
+function addDtcCode(rawCode) {
+  const clean = String(rawCode || '').trim().toUpperCase();
+  if (!/^[PCBU][0-3][0-9A-F]{3}$/.test(clean)) {
+    setStatus(`Неверный формат DTC "${rawCode}". Используйте формат P0300, C0034, B1000, U0100`, 'error');
+    return;
+  }
+  if (activeDtcs.includes(clean)) {
+    setStatus(`Код ошибки ${clean} уже добавлен в профиль`, 'error');
+    return;
+  }
+  if (activeDtcs.length >= MAX_DTCS) {
+    setStatus(`Достигнут лимит ошибок DTC (${MAX_DTCS} шт.)`, 'error');
+    return;
+  }
+  activeDtcs.push(clean);
+  renderDtcChips();
+  if (activeDtcs.length === 1 && autoFfCheckbox && autoFfCheckbox.checked && !freezeFrameState) {
+  captureFreezeFrameSnapshot(true);
+  }
+  setStatus(`Добавлен код неисправности ${clean}`);
+}
 
   logConsole.appendChild(line);
 
@@ -1425,17 +1682,57 @@ window.api.onSerialLog((entry) => {
     logConsole.removeChild(logConsole.firstChild);
   }
 
-  if (autoScrollLog.checked && logDrawer.classList.contains('expanded')) {
-    logConsole.scrollTop = logConsole.scrollHeight;
-  }
-});
+  activeDtcs.forEach((code, idx) => {
+    const found = COMMON_DTCS.find((d) => d.code === code);
+    const chip = document.createElement('div');
+    chip.title = found ? found.desc : 'Пользовательский код DTC';
+    chip.style.cssText = 'display: inline-flex; align-items: center; gap: 6px; padding: 5px 10px; border-radius: 6px; border: 1px solid #ef4444; background: rgba(239, 68, 68, 0.12); font-family: monospace; font-weight: 700; font-size: 13px;';
+    chip.innerHTML = `
+      <span style="color: #ef4444;">${code}</span>
+      ${found ? `<span style="font-family: sans-serif; font-weight: 400; font-size: 11px; opacity: 0.85; max-width: 190px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">${found.desc}</span>` : ''}
+      <button type="button" style="border: none; background: transparent; color: #ef4444; font-weight: 700; cursor: pointer; padding: 0 2px; font-size: 14px;">×</button>
+    `;
+    chip.querySelector('button').addEventListener('click', () => {
+      activeDtcs.splice(idx, 1);
+      renderDtcChips();
+      if (activeDtcs.length === 0) clearFreezeFrameSnapshot();
+      else if (freezeFrameState) { freezeFrameState.dtc = activeDtcs[0]; renderFreezeFrameSummary(); }
+    });
+    dtcList.appendChild(chip);
+  });
+}
 
-document.addEventListener('click', (e) => {
-  const btn = e.target.closest('.service-toggle-btn');
-  if (!btn) return;
+if (addPresetDtcBtn) {
+  addPresetDtcBtn.addEventListener('click', () => addDtcCode(presetDtcSelect.value));
+}
+if (addCustomDtcBtn) {
+  addCustomDtcBtn.addEventListener('click', () => {
+    addDtcCode(customDtcInput.value);
+    customDtcInput.value = '';
+  });
+}
+if (customDtcInput) {
+  customDtcInput.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      addDtcCode(customDtcInput.value);
+      customDtcInput.value = '';
+    }
+  });
+}
+if (clearDtcsBtn) {
+  clearDtcsBtn.addEventListener('click', () => {
+    activeDtcs.length = 0;
+    renderDtcChips();
+    clearFreezeFrameSnapshot();
+    setStatus('Список ошибок DTC очищен');
+  });
+}
 
-  const section = btn.closest('.service-section');
-  if (!section) return;
+initDtcSelector();
+renderDtcChips();
+renderS09Cards();
+renderFreezeFrameSummary();
 
   const collapsed = section.classList.toggle('collapsed');
   btn.textContent = collapsed ? 'Развернуть' : 'Свернуть';

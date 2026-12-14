@@ -395,7 +395,6 @@ ipcMain.handle('send-binary', async (_event, settings) => {
 
 function encodeService09Value(item, rawVal) {
   const buf = Buffer.alloc(item.bytes, item.type === 'ascii' ? 0x20 : 0x00);
-
   if (item.type === 'hex') {
     const cleanHex = String(rawVal || '')
       .replace(/[^0-9a-fA-F]/g, '')
@@ -409,7 +408,6 @@ function encodeService09Value(item, rawVal) {
       .padEnd(item.bytes, ' ');
     buf.write(cleanAscii, 0, item.bytes, 'ascii');
   }
-
   return buf;
 }
 
@@ -504,12 +502,9 @@ function buildBinaryPayload(settings) {
     });
     chunks.push(dtcBuf);
   }
-
-  // 4. Опциональный хвостовой блок Service 09 (Vehicle Information):
-  // [0x09, Count, ...[PID_BE(2Б), Len(1Б), Data(Len Б)]...]
+    // 4. Опциональный хвостовой блок Service 09 (Vehicle Information)
   const s09Source = settings.service09 || {};
   const s09Entries = [];
-
   for (const item of SERVICE_09_PIDS) {
     if (s09Source[item.key] !== undefined) {
       const valBuf = encodeService09Value(item, s09Source[item.key]);
@@ -520,18 +515,14 @@ function buildBinaryPayload(settings) {
       s09Entries.push(entry);
     }
   }
-
   if (s09Entries.length > 0) {
     chunks.push(Buffer.from([0x09, s09Entries.length]), ...s09Entries);
   }
 
-  // 5. Опциональный хвостовой блок Service 02 (Freeze Frame):
-  // [0x02, Count, ...[PID_BE(2Б), Len(1Б), Data(Len Б)]...]
+  // 5. Опциональный хвостовой блок Service 02 (Freeze Frame)
   const ffData = settings.freezeFrame;
   if (ffData && ffData.pids && Object.keys(ffData.pids).length > 0) {
     const ffEntries = [];
-
-    // Обязательный PID 0x02 (код ошибки DTC, вызвавшей стоп-кадр, 2 байта BE)
     const triggerDtcWord = ffData.dtc ? encodeDtcToUint16(ffData.dtc) : 0x0000;
     const dtcPidEntry = Buffer.alloc(5);
     dtcPidEntry.writeUInt16BE(0x0002, 0);
@@ -550,7 +541,6 @@ function buildBinaryPayload(settings) {
         ffEntries.push(entry);
       }
     }
-
     if (ffEntries.length > 0) {
       chunks.push(Buffer.from([0x02, ffEntries.length]), ...ffEntries);
     }
@@ -971,27 +961,24 @@ function parseBinaryPayload(buf) {
       dtcs.push(decodeUint16ToDtc(word));
     }
   }
-
     // Проверяем наличие хвостового блока Service 09 (Vehicle Information)
   const service09 = {};
   if (offset + 2 <= buf.length && buf.readUInt8(offset) === 0x09) {
     const s09Count = buf.readUInt8(offset + 1);
     offset += 2;
-
     for (let i = 0; i < s09Count; i++) {
       if (offset + 3 > buf.length) break;
       const pidNum = buf.readUInt16BE(offset);
       const dataLen = buf.readUInt8(offset + 2);
       offset += 3;
-
       if (offset + dataLen > buf.length) break;
 
       const spec = SERVICE_09_PIDS.find((p) => p.pid === pidNum);
       const pidHex = '0x' + pidNum.toString(16).toUpperCase().padStart(2, '0');
       const slice = buf.subarray(offset, offset + dataLen);
 
-      if (spec && spec.type === 'hex') {
         service09[`pid = ${pidHex}`] = slice.toString('hex').toUpperCase();
+      if (spec && spec.type === 'hex') {
       } else {
         service09[`pid = ${pidHex}`] = slice.toString('ascii').replace(/\s+$/, '');
       }
@@ -999,12 +986,11 @@ function parseBinaryPayload(buf) {
     }
   }
 
-    // Проверяем наличие хвостового блока Service 02 (Freeze Frame)
+  // Проверяем наличие хвостового блока Service 02 (Freeze Frame)
   let freezeFrame = null;
   if (offset + 2 <= buf.length && buf.readUInt8(offset) === 0x02) {
     const ffCount = buf.readUInt8(offset + 1);
     offset += 2;
-
     const ffPids = {};
     let ffDtc = null;
 
@@ -1012,22 +998,19 @@ function parseBinaryPayload(buf) {
       if (offset + 3 > buf.length) break;
       const pidNum = buf.readUInt16BE(offset);
       const dataLen = buf.readUInt8(offset + 2);
-      offset += 3;
-
       if (offset + dataLen > buf.length) break;
+      offset += 3;
 
       if (pidNum === 0x02 && dataLen === 2) {
         const word = buf.readUInt16BE(offset);
-        if (word !== 0) {
-          ffDtc = decodeUint16ToDtc(word);
-        }
+        if (word !== 0) ffDtc = decodeUint16ToDtc(word);
       } else {
         const pidHex = '0x' + pidNum.toString(16).toUpperCase().padStart(2, '0');
         ffPids[`pid = ${pidHex}`] = buf.readUIntBE(offset, dataLen);
       }
       offset += dataLen;
-    }
 
+    }
     if (Object.keys(ffPids).length > 0 || ffDtc !== null) {
       freezeFrame = { dtc: ffDtc, pids: ffPids };
     }

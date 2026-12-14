@@ -561,7 +561,6 @@ const PROCESSED_PIDS = SERVICE_01_PIDS.map((item) => {
   };
 }).sort((a, b) => a.pid - b.pid);
 
-// Стандартные PID набора OBD-II Service 09 (Vehicle Information)
 const SERVICE_09_PIDS = [
   {
     pid: 0x02,
@@ -611,7 +610,15 @@ const SERVICE_09_PIDS = [
 
 // Универсальный экспорт: работает и в Node.js (main.js), и в браузере (index.html)
 if (typeof module !== 'undefined' && module.exports) {
-  module.exports = { SERVICE_01_PIDS, SERVICE_09_PIDS };
+  module.exports = { SERVICE_01_PIDS: PROCESSED_PIDS, SERVICE_09_PIDS };
+} else {
+  window.SERVICE_01_PIDS = PROCESSED_PIDS;
+  window.SERVICE_09_PIDS = SERVICE_09_PIDS;
+}
+
+// Универсальный экспорт: работает и в Node.js (main.js), и в браузере (index.html)
+if (typeof module !== 'undefined' && module.exports) {
+  module.exports = { SERVICE_01_PIDS: PROCESSED_PIDS };
 } else {
   window.SERVICE_01_PIDS = SERVICE_01_PIDS;
   window.SERVICE_09_PIDS = SERVICE_09_PIDS;
