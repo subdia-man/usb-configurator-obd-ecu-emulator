@@ -2,7 +2,7 @@ const { app, BrowserWindow, ipcMain, dialog } = require('electron');
 const path = require('path');
 const fs = require('fs/promises');
 const { SerialPort } = require('serialport');
-const { SERVICE_01_PIDS } = require('./pids');
+const { SERVICE_01_PIDS, SERVICE_09_PIDS } = require('./pids');
 const { VEHICLE_CATALOG, encodeModelAscii8 } = require('./vehicles');
 
 let mainWindow;
@@ -393,6 +393,24 @@ ipcMain.handle('send-binary', async (_event, settings) => {
   }
 });
 
+function encodeService09Value(item, rawVal) {
+  const buf = Buffer.alloc(item.bytes, item.type === 'ascii' ? 0x20 : 0x00);
+  if (item.type === 'hex') {
+    const cleanHex = String(rawVal || '')
+      .replace(/[^0-9a-fA-F]/g, '')
+      .padStart(item.bytes * 2, '0')
+      .slice(0, item.bytes * 2);
+    Buffer.from(cleanHex, 'hex').copy(buf, 0, 0, item.bytes);
+  } else {
+    const cleanAscii = String(rawVal ?? '')
+      .replace(/[^\x20-\x7E]/g, ' ')
+      .slice(0, item.bytes)
+      .padEnd(item.bytes, ' ');
+    buf.write(cleanAscii, 0, item.bytes, 'ascii');
+  }
+  return buf;
+}
+
 // Сериализация конфигурации в бинарный буфер для микроконтроллера:
 // [0]      : Код марки (1 байт)
 // [1..8]   : Модель автомобиля в ASCII (8 байт, дополнена пробелами 0x20)
@@ -483,6 +501,49 @@ function buildBinaryPayload(settings) {
       dtcBuf.writeUInt16BE(word, 2 + idx * 2);
     });
     chunks.push(dtcBuf);
+  }
+    // 4. Опциональный хвостовой блок Service 09 (Vehicle Information)
+  const s09Source = settings.service09 || {};
+  const s09Entries = [];
+  for (const item of SERVICE_09_PIDS) {
+    if (s09Source[item.key] !== undefined) {
+      const valBuf = encodeService09Value(item, s09Source[item.key]);
+      const entry = Buffer.alloc(3 + item.bytes);
+      entry.writeUInt16BE(item.pid & 0xFFFF, 0);
+      entry.writeUInt8(item.bytes, 2);
+      valBuf.copy(entry, 3);
+      s09Entries.push(entry);
+    }
+  }
+  if (s09Entries.length > 0) {
+    chunks.push(Buffer.from([0x09, s09Entries.length]), ...s09Entries);
+  }
+
+  // 5. Опциональный хвостовой блок Service 02 (Freeze Frame)
+  const ffData = settings.freezeFrame;
+  if (ffData && ffData.pids && Object.keys(ffData.pids).length > 0) {
+    const ffEntries = [];
+    const triggerDtcWord = ffData.dtc ? encodeDtcToUint16(ffData.dtc) : 0x0000;
+    const dtcPidEntry = Buffer.alloc(5);
+    dtcPidEntry.writeUInt16BE(0x0002, 0);
+    dtcPidEntry.writeUInt8(2, 2);
+    dtcPidEntry.writeUInt16BE(triggerDtcWord, 3);
+    ffEntries.push(dtcPidEntry);
+
+    for (const item of SERVICE_01_PIDS) {
+      if (item.pid === 0x00 || item.pid === 0x02) continue;
+      if (ffData.pids[item.key] !== undefined) {
+        const val = Number(ffData.pids[item.key]) >>> 0;
+        const entry = Buffer.alloc(3 + item.bytes);
+        entry.writeUInt16BE(item.pid & 0xFFFF, 0);
+        entry.writeUInt8(item.bytes & 0xFF, 2);
+        entry.writeUIntBE(val, 3, item.bytes);
+        ffEntries.push(entry);
+      }
+    }
+    if (ffEntries.length > 0) {
+      chunks.push(Buffer.from([0x02, ffEntries.length]), ...ffEntries);
+    }
   }
 
   return Buffer.concat(chunks);
@@ -900,12 +961,68 @@ function parseBinaryPayload(buf) {
       dtcs.push(decodeUint16ToDtc(word));
     }
   }
+    // Проверяем наличие хвостового блока Service 09 (Vehicle Information)
+  const service09 = {};
+  if (offset + 2 <= buf.length && buf.readUInt8(offset) === 0x09) {
+    const s09Count = buf.readUInt8(offset + 1);
+    offset += 2;
+    for (let i = 0; i < s09Count; i++) {
+      if (offset + 3 > buf.length) break;
+      const pidNum = buf.readUInt16BE(offset);
+      const dataLen = buf.readUInt8(offset + 2);
+      offset += 3;
+      if (offset + dataLen > buf.length) break;
+
+      const spec = SERVICE_09_PIDS.find((p) => p.pid === pidNum);
+      const pidHex = '0x' + pidNum.toString(16).toUpperCase().padStart(2, '0');
+      const slice = buf.subarray(offset, offset + dataLen);
+
+      if (spec && spec.type === 'hex') {
+        service09[`pid = ${pidHex}`] = slice.toString('hex').toUpperCase();
+      } else {
+        service09[`pid = ${pidHex}`] = slice.toString('ascii').replace(/\s+$/, '');
+      }
+      offset += dataLen;
+    }
+  }
+
+  // Проверяем наличие хвостового блока Service 02 (Freeze Frame)
+  let freezeFrame = null;
+  if (offset + 2 <= buf.length && buf.readUInt8(offset) === 0x02) {
+    const ffCount = buf.readUInt8(offset + 1);
+    offset += 2;
+    const ffPids = {};
+    let ffDtc = null;
+
+    for (let i = 0; i < ffCount; i++) {
+      if (offset + 3 > buf.length) break;
+      const pidNum = buf.readUInt16BE(offset);
+      const dataLen = buf.readUInt8(offset + 2);
+      offset += 3;
+      if (offset + dataLen > buf.length) break;
+
+      if (pidNum === 0x02 && dataLen === 2) {
+        const word = buf.readUInt16BE(offset);
+        if (word !== 0) ffDtc = decodeUint16ToDtc(word);
+      } else {
+        const pidHex = '0x' + pidNum.toString(16).toUpperCase().padStart(2, '0');
+        ffPids[`pid = ${pidHex}`] = buf.readUIntBE(offset, dataLen);
+      }
+      offset += dataLen;
+    }
+
+    if (Object.keys(ffPids).length > 0 || ffDtc !== null) {
+      freezeFrame = { dtc: ffDtc, pids: ffPids };
+    }
+  }
 
   return {
     vehicle: { makeCode, model },
     pids,
     dynamic,
-    dtcs
+    dtcs,
+    service09,
+    freezeFrame
   };
 
 }

@@ -561,6 +561,61 @@ const PROCESSED_PIDS = SERVICE_01_PIDS.map((item) => {
   };
 }).sort((a, b) => a.pid - b.pid);
 
+const SERVICE_09_PIDS = [
+  {
+    pid: 0x02,
+    hex: '0x02',
+    key: 'pid = 0x02',
+    name: 'Vehicle Identification Number (VIN)',
+    bytes: 17,
+    type: 'ascii',
+    defaultValue: '1FA6P8CF5H5100001',
+    defaultVisible: true,
+    hint: '17 символов ASCII (добивка пробелами 0x20)'
+  },
+  {
+    pid: 0x04,
+    hex: '0x04',
+    key: 'pid = 0x04',
+    name: 'Calibration ID (CALID)',
+    bytes: 16,
+    type: 'ascii',
+    defaultValue: 'FR3A-14C204-AB',
+    defaultVisible: true,
+    hint: '16 символов ASCII (добивка пробелами 0x20)'
+  },
+  {
+    pid: 0x06,
+    hex: '0x06',
+    key: 'pid = 0x06',
+    name: 'Calibration Verification Number (CVN)',
+    bytes: 4,
+    type: 'hex',
+    defaultValue: '8A4F19C2',
+    defaultVisible: true,
+    hint: '4 байта HEX (8 символов 0–9, A–F)'
+  },
+  {
+    pid: 0x0A,
+    hex: '0x0A',
+    key: 'pid = 0x0A',
+    name: 'ECU Name',
+    bytes: 20,
+    type: 'ascii',
+    defaultValue: 'ECM-EngineControl',
+    defaultVisible: true,
+    hint: '20 символов ASCII (добивка пробелами 0x20)'
+  }
+];
+
+// Универсальный экспорт: работает и в Node.js (main.js), и в браузере (index.html)
+if (typeof module !== 'undefined' && module.exports) {
+  module.exports = { SERVICE_01_PIDS: PROCESSED_PIDS, SERVICE_09_PIDS };
+} else {
+  window.SERVICE_01_PIDS = PROCESSED_PIDS;
+  window.SERVICE_09_PIDS = SERVICE_09_PIDS;
+}
+
 // Универсальный экспорт: работает и в Node.js (main.js), и в браузере (index.html)
 if (typeof module !== 'undefined' && module.exports) {
   module.exports = { SERVICE_01_PIDS: PROCESSED_PIDS };
