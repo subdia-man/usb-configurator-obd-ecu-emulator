@@ -152,10 +152,26 @@ const VEHICLES = window.VEHICLE_CATALOG;
 
 const activeValues = new Map();
 const activeDynamic = new Map();
-const dynamicConfigs = new Map(); // Map<pid, { mode: 0|1|2, min: number, max: number, periodMs: number }>
 const activeDtcs = []; // Массив строк вида 'P0300', 'U0100'
 const MAX_DTCS = 16;
 let isConnected = false;
+
+function getDefaultDynamic(item, baseVal) {
+  const minBound = Number.isFinite(Number(item.min)) ? Number(item.min) : 0;
+  const maxBound = Number.isFinite(Number(item.max)) ? Number(item.max) : 255;
+  const parsed = Number(baseVal);
+  const num = Number.isFinite(parsed)
+    ? parsed
+    : (Number.isFinite(Number(item.defaultValue)) ? Number(item.defaultValue) : minBound);
+
+  const step = Math.max(1, Math.round((maxBound - minBound) * 0.1));
+  return {
+    mode: 0,
+    min: num,
+    max: Math.min(maxBound, num + step),
+    periodMs: 3000
+  };
+}
 
 // Справочник типовых кодов неисправностей OBD-II
 const COMMON_DTCS = [
@@ -602,7 +618,7 @@ function renderPidCards() {
         return;
       }
       activeValues.delete(item.pid);
-      dynamicConfigs.delete(item.pid);
+      activeDynamic.delete(item.pid);
       renderPidCards();
       updateAddPidDropdown();
       setStatus(`Параметр ${item.hex} (${item.name}) убран из списка`);
@@ -672,7 +688,7 @@ function captureFreezeFrameSnapshot(isAuto = false) {
     if (item.pid === 0x00 || item.pid === 0x02) return;
     if (!activeValues.has(item.pid)) return;
 
-    const dyn = dynamicConfigs.get(item.pid);
+    const dyn = activeDynamic.get(item.pid);
     const rawCandidate = (dyn && Number(dyn.mode) > 0) ? dyn.min : activeValues.get(item.pid);
     const numVal = Number(rawCandidate);
 
@@ -865,7 +881,7 @@ addPidBtn.addEventListener('click', () => {
   if (!item) return;
 
   activeValues.set(item.pid, item.defaultValue);
-  dynamicConfigs.set(item.pid, getDefaultDynamic(item, item.defaultValue));
+  activeDynamic.set(item.pid, getDefaultDynamic(item, item.defaultValue));
   renderPidCards();
   setStatus(`Добавлен параметр ${item.hex} — ${item.name}`);
 });
@@ -1433,26 +1449,42 @@ function applySettings(loadedData) {
     }
   }
 
-  const pidSource = loadedData.pids ? loadedData.pids : loadedData;
+    const pidSource = loadedData.pids ? loadedData.pids : loadedData;
   const dynSource = loadedData.dynamic || {};
   const newMap = new Map();
   const newDynMap = new Map();
 
+  // Нормализуем ключи (поддерживает "pid = 0x0C" и "0x0C")
+  const parsedByNum = new Map();
+  for (const [rawKey, val] of Object.entries(pidSource)) {
+    const match = String(rawKey).match(/0x([0-9a-fA-F]+)/);
+    if (match) parsedByNum.set(parseInt(match[1], 16), val);
+  }
+
+  const parsedDynByNum = new Map();
+  for (const [rawKey, dynObj] of Object.entries(dynSource)) {
+    const match = String(rawKey).match(/0x([0-9a-fA-F]+)/);
+    if (match && dynObj && Number(dynObj.mode) > 0) {
+      parsedDynByNum.set(parseInt(match[1], 16), dynObj);
+    }
+  }
+
   for (const item of ALL_PIDS) {
-    if (pidSource[item.key] !== undefined) {
-      const val = pidSource[item.key];
+    let val = undefined;
+    if (pidSource[item.key] !== undefined) val = pidSource[item.key];
+    else if (parsedByNum.has(item.pid)) val = parsedByNum.get(item.pid);
+
+    if (val !== undefined) {
       newMap.set(item.pid, val);
 
-      if (dynSource[item.key] && Number(dynSource[item.key].mode) > 0) {
-        const d = dynSource[item.key];
+      const d = dynSource[item.key] || parsedDynByNum.get(item.pid);
+      if (d && Number(d.mode) > 0) {
         newDynMap.set(item.pid, {
           mode: Number(d.mode),
           min: Number(d.min ?? val),
           max: Number(d.max ?? val),
           periodMs: Number(d.periodMs ?? 3000)
         });
-      } else {
-        newDynMap.set(item.pid, getDefaultDynamic(item, val));
       }
     }
   }
@@ -1462,9 +1494,9 @@ function applySettings(loadedData) {
   }
 
   activeValues.clear();
-  dynamicConfigs.clear();
+  activeDynamic.clear();
   newMap.forEach((val, pid) => activeValues.set(pid, val));
-  newDynMap.forEach((cfg, pid) => dynamicConfigs.set(pid, cfg));
+  newDynMap.forEach((cfg, pid) => activeDynamic.set(pid, cfg));
   renderPidCards();
 
   // Восстановление списка ошибок DTC (Service 03)
