@@ -1495,7 +1495,10 @@ if (previewBinBtn) {
       const pidCount = headerBytes[10];
       const isDynamicV2 = serviceByte === 0x81;
 
-      const parsedLines = [];
+      const sections = []; // { service: number, lines: string[] }
+
+      // Service 01 (Live Data)
+      const s01Lines = [`<b>Service 01 — Live Data (${pidCount} PID, ${isDynamicV2 ? 'V2 Dynamic' : 'V1 Static'}):</b>`];
       let offset = 11;
       for (let i = 0; i < pidCount && offset < bytes.length; i++) {
         const pidVal = (bytes[offset] << 8) | bytes[offset + 1];
@@ -1503,56 +1506,99 @@ if (previewBinBtn) {
         const recLen = isDynamicV2 ? (6 + len * 2) : (3 + len);
         const record = bytes.slice(offset, offset + recLen);
         const pidHex = '0x' + pidVal.toString(16).toUpperCase().padStart(4, '0');
-        parsedLines.push(`PID ${pidHex} (${isDynamicV2 ? 'DYN' : `${len}Б`}):  ${toHexLine(record)}`);
+        s01Lines.push(`PID ${pidHex} (${isDynamicV2 ? 'DYN' : `${len}Б`}):  ${toHexLine(record)}`);
         offset += recLen;
       }
+      sections.push({ service: 0x01, lines: s01Lines });
 
-      // Хвостовой блок Service 03 (DTC)
-      if (offset + 2 <= bytes.length && bytes[offset] === 0x03) {
-        const dtcCount = bytes[offset + 1];
-        const dtcBlock = bytes.slice(offset, offset + 2 + dtcCount * 2);
-        parsedLines.push(`<br><b>Service 03 (${dtcCount} DTC):</b>  ${toHexLine(dtcBlock)}`);
-        offset += 2 + dtcCount * 2;
-      }
-
-      // Хвостовой блок Service 09 (Vehicle Information)
-      if (offset + 2 <= bytes.length && bytes[offset] === 0x09) {
-        const s09Count = bytes[offset + 1];
-        parsedLines.push(`<br><b>Service 09 (${s09Count} PID):</b>  ${toHexLine(bytes.slice(offset, offset + 2))}`);
-        offset += 2;
-        for (let i = 0; i < s09Count && offset + 3 <= bytes.length; i++) {
-          const pidVal = (bytes[offset] << 8) | bytes[offset + 1];
-          const len = bytes[offset + 2];
-          const rec = bytes.slice(offset, offset + 3 + len);
-          const pidHex = '0x' + pidVal.toString(16).toUpperCase().padStart(4, '0');
-          parsedLines.push(`PID ${pidHex} (${len}Б):  ${toHexLine(rec)}`);
-          offset += 3 + len;
+      // Разбор всех хвостовых блоков в любом порядке следования в файле
+      while (offset + 2 <= bytes.length) {
+        const tag = bytes[offset];
+        const count = bytes[offset + 1];
+        // Service 02 — Freeze Frame
+        if (tag === 0x02) {
+          const lines = [`<b>Service 02 — Freeze Frame (${count} PID):</b>  ${toHexLine(bytes.slice(offset, offset + 2))}`];
+          offset += 2;
+          for (let i = 0; i < count && offset + 3 <= bytes.length; i++) {
+            const pidVal = (bytes[offset] << 8) | bytes[offset + 1];
+            const len = bytes[offset + 2];
+            const rec = bytes.slice(offset, offset + 3 + len);
+            const pidHex = '0x' + pidVal.toString(16).toUpperCase().padStart(4, '0');
+            lines.push(`FF PID ${pidHex} (${len}Б):  ${toHexLine(rec)}`);
+            offset += 3 + len;
+          }
+          sections.push({ service: 0x02, lines });
+        } 
+        // Service 03 — Confirmed DTC
+        else if (tag === 0x03) {
+          const dtcBlock = bytes.slice(offset, offset + 2 + count * 2);
+          sections.push({
+            service: 0x03,
+            lines: [`<b>Service 03 — Confirmed DTC (${count} шт.):</b>  ${toHexLine(dtcBlock)}`]
+          });
+          offset += 2 + count * 2;
+        } 
+        // Service 05 — O2 Sensors
+        else if (tag === 0x05) {
+          const lines = [`<b>Service 05 — O2 Sensors (${count} записей):</b>  ${toHexLine(bytes.slice(offset, offset + 2))}`];
+          offset += 2;
+          for (let i = 0; i < count && offset + 3 <= bytes.length; i++) {
+            const sensorHex = '0x' + bytes[offset].toString(16).toUpperCase().padStart(2, '0');
+            const tidHex = '0x' + bytes[offset + 1].toString(16).toUpperCase().padStart(2, '0');
+            const rec = bytes.slice(offset, offset + 3);
+            lines.push(`O2 ${sensorHex} TID ${tidHex}:  ${toHexLine(rec)}`);
+            offset += 3;
+          }
+          sections.push({ service: 0x05, lines });
+        } 
+        // Service 07 — Pending DTC
+        else if (tag === 0x07) {
+          const pBlock = bytes.slice(offset, offset + 2 + count * 2);
+          sections.push({
+            service: 0x07,
+            lines: [`<b>Service 07 — Pending DTC (${count} шт.):</b>  ${toHexLine(pBlock)}`]
+          });
+          offset += 2 + count * 2;
+        } 
+        // Service 09 — Vehicle Info
+        else if (tag === 0x09) {
+          const lines = [`<b>Service 09 — Vehicle Info (${count} PID):</b>  ${toHexLine(bytes.slice(offset, offset + 2))}`];
+          offset += 2;
+          for (let i = 0; i < count && offset + 3 <= bytes.length; i++) {
+            const pidVal = (bytes[offset] << 8) | bytes[offset + 1];
+            const len = bytes[offset + 2];
+            const rec = bytes.slice(offset, offset + 3 + len);
+            const pidHex = '0x' + pidVal.toString(16).toUpperCase().padStart(4, '0');
+            lines.push(`PID ${pidHex} (${len}Б):  ${toHexLine(rec)}`);
+            offset += 3 + len;
+          }
+          sections.push({ service: 0x09, lines });
+        } 
+        // Service 0A — Permanent DTC
+        else if (tag === 0x0A) {
+          const permBlock = bytes.slice(offset, offset + 2 + count * 2);
+          sections.push({
+            service: 0x0A,
+            lines: [`<b>Service 0A — Permanent DTC (${count} шт.):</b>  ${toHexLine(permBlock)}`]
+          });
+          offset += 2 + count * 2;
+        } else {
+          break;
         }
       }
 
-      // Хвостовой блок Service 02 (Freeze Frame)
-      if (offset + 2 <= bytes.length && bytes[offset] === 0x02) {
-        const ffCount = bytes[offset + 1];
-        parsedLines.push(`<br><b>Service 02 — Freeze Frame (${ffCount} PID):</b>  ${toHexLine(bytes.slice(offset, offset + 2))}`);
-        offset += 2;
-        for (let i = 0; i < ffCount && offset + 3 <= bytes.length; i++) {
-          const pidVal = (bytes[offset] << 8) | bytes[offset + 1];
-          const len = bytes[offset + 2];
-          const rec = bytes.slice(offset, offset + 3 + len);
-          const pidHex = '0x' + pidVal.toString(16).toUpperCase().padStart(4, '0');
-          parsedLines.push(`FF PID ${pidHex} (${len}Б):  ${toHexLine(rec)}`);
-          offset += 3 + len;
-        }
-      }
+      // Сортируем секции строго по возрастанию номера сервиса (0x01 -> 0x02 -> 0x03 -> 0x05 -> 0x07 -> 0x09 -> 0x0A)
+      sections.sort((a, b) => a.service - b.service);
+      const parsedLines = sections.map((sec) => sec.lines.join('<br>'));
 
       hexModalBody.innerHTML = `
         <div class="hex-section-title">1. Заголовок файла (11 байт: Марка[1] + Модель[8] + Сервис[1] + Кол-во PID[1])</div>
         <div class="hex-block">${toHexLine(headerBytes)}</div>
 
-        <div class="hex-section-title">2. Записи параметров (${isDynamicV2 ? 'V2 Dynamic' : 'V1 Static'} + DTC + Service 09)</div>
-        <div class="hex-block">${parsedLines.join('<br>')}</div>
+        <div class="hex-section-title">2. Записи параметров</div>
+        <div class="hex-block">${parsedLines.join('<br><br>')}</div>
 
-        <div class="hex-section-title">3. Полный сплошной дамп (как уйдет в файл)</div>
+        <div class="hex-section-title">3. Полный сплошной дамп</div>
         <div class="hex-block">${lastRawHexDump}</div>
       `;
 
