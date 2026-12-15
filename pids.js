@@ -772,11 +772,92 @@ const SERVICE_05_TIDS = RAW_SERVICE_05_TIDS.map((item) => {
   };
 });
 
+const SERVICE_06_UAS = {
+  0x01: { unit: 'cnt',  scale: 1,     decimals: 0, label: '0x01 — Счётчик (1 / бит)' },
+  0x0A: { unit: 'мВ',   scale: 0.122, decimals: 1, label: '0x0A — Напряжение (0.122 мВ / бит)' },
+  0x0B: { unit: 'В',    scale: 0.001, decimals: 3, label: '0x0B — Напряжение (0.001 В / бит)' },
+  0x10: { unit: 'мс',   scale: 1,     decimals: 0, label: '0x10 — Время (1 мс / бит)' },
+  0x11: { unit: 'мс',   scale: 100,   decimals: 0, label: '0x11 — Время (100 мс / бит)' },
+  0x20: { unit: '%',    scale: 0.001526, decimals: 2, label: '0x20 — Отношение / % (0.001526 % / бит)' }
+};
+
+const SERVICE_06_PRESETS = [
+  {
+    id: 'o2_b1s1_v',
+    mid: 0x01,
+    tid: 0x01,
+    uasid: 0x0B,
+    name: 'O2 Sensor B1S1 — Порог переключения',
+    defaultVal: 450,  // 0.450 В
+    defaultMin: 350,  // 0.350 В
+    defaultMax: 550   // 0.550 В
+  },
+  {
+    id: 'o2_b1s1_t',
+    mid: 0x01,
+    tid: 0x05,
+    uasid: 0x10,
+    name: 'O2 Sensor B1S1 — Время отклика Rich→Lean',
+    defaultVal: 72,   // 72 мс
+    defaultMin: 0,    // 0 мс
+    defaultMax: 150   // 150 мс
+  },
+  {
+    id: 'o2_b1s2_v',
+    mid: 0x02,
+    tid: 0x01,
+    uasid: 0x0B,
+    name: 'O2 Sensor B1S2 — Опорное напряжение',
+    defaultVal: 680,  // 0.680 В
+    defaultMin: 500,  // 0.500 В
+    defaultMax: 850   // 0.850 В
+  },
+  {
+    id: 'cat_b1',
+    mid: 0x21,
+    tid: 0x81,
+    uasid: 0x20,
+    name: 'Catalyst Monitor Bank 1 — Индекс старения',
+    defaultVal: 18000, // ~27.5 %
+    defaultMin: 0,
+    defaultMax: 45000  // ~68.7 %
+  },
+  {
+    id: 'misfire_cyl1',
+    mid: 0xA2,
+    tid: 0x0B,
+    uasid: 0x01,
+    name: 'Misfire Cylinder 1 — Счётчик пропусков EWMA',
+    defaultVal: 0,
+    defaultMin: 0,
+    defaultMax: 15
+  },
+  {
+    id: 'misfire_cyl2',
+    mid: 0xA3,
+    tid: 0x0B,
+    uasid: 0x01,
+    name: 'Misfire Cylinder 2 — Счётчик пропусков EWMA',
+    defaultVal: 0,
+    defaultMin: 0,
+    defaultMax: 15
+  }
+];
+
 if (typeof module !== 'undefined' && module.exports) {
-  module.exports = { SERVICE_01_PIDS: PROCESSED_PIDS, SERVICE_09_PIDS, SERVICE_05_SENSORS, SERVICE_05_TIDS };
+  module.exports = {
+    SERVICE_01_PIDS: PROCESSED_PIDS,
+    SERVICE_09_PIDS,
+    SERVICE_05_SENSORS,
+    SERVICE_05_TIDS,
+    SERVICE_06_UAS,
+    SERVICE_06_PRESETS
+  };
 } else {
   window.SERVICE_01_PIDS = PROCESSED_PIDS;
   window.SERVICE_09_PIDS = SERVICE_09_PIDS;
   window.SERVICE_05_SENSORS = SERVICE_05_SENSORS;
   window.SERVICE_05_TIDS = SERVICE_05_TIDS;
+  window.SERVICE_06_UAS = SERVICE_06_UAS;
+  window.SERVICE_06_PRESETS = SERVICE_06_PRESETS;
 }

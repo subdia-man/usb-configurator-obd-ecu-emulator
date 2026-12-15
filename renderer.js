@@ -102,6 +102,33 @@ const s05Grid = document.getElementById('s05Grid');
 // Map<sensorId, Map<tid, rawVal>>
 const s05Values = new Map();
 
+// Service 06 (On-Board Monitoring Test Results)
+const ALL_S06_UAS = window.SERVICE_06_UAS || {};
+const ALL_S06_PRESETS = window.SERVICE_06_PRESETS || [];
+const s06Counter = document.getElementById('s06Counter');
+const s06EnableCheckbox = document.getElementById('s06EnableCheckbox');
+const addS06PresetSelect = document.getElementById('addS06PresetSelect');
+const addS06PresetBtn = document.getElementById('addS06PresetBtn');
+const resetS06Btn = document.getElementById('resetS06Btn');
+const s06Grid = document.getElementById('s06Grid');
+const MAX_S06_TESTS = 24;
+
+let activeS06Tests = [];
+
+function initDefaultService06() {
+  activeS06Tests = ALL_S06_PRESETS.slice(0, 5).map((p) => ({
+    mid: p.mid,
+    tid: p.tid,
+    uasid: p.uasid,
+    val: p.defaultVal,
+    min: p.defaultMin,
+    max: p.defaultMax,
+    name: p.name
+  }));
+}
+
+initDefaultService06();
+
 function initDefaultService05(onlySensorId = null) {
   ALL_S05_SENSORS.forEach((sensor) => {
     if (onlySensorId !== null && sensor.id !== onlySensorId) return;
@@ -1101,6 +1128,150 @@ if (resetS05Btn) {
   });
 }
 
+function formatS06Physical(uasid, rawVal) {
+  const spec = ALL_S06_UAS[uasid];
+  if (!spec) return `${rawVal} raw`;
+  const phys = (Number(rawVal) * spec.scale).toFixed(spec.decimals);
+  return `${phys} ${spec.unit}`;
+}
+
+function initS06PresetDropdown() {
+  if (!addS06PresetSelect) return;
+  addS06PresetSelect.innerHTML = '';
+  ALL_S06_PRESETS.forEach((p, idx) => {
+    const midHex = '0x' + p.mid.toString(16).toUpperCase().padStart(2, '0');
+    const tidHex = '0x' + p.tid.toString(16).toUpperCase().padStart(2, '0');
+    const opt = document.createElement('option');
+    opt.value = idx;
+    opt.textContent = `MID ${midHex} / TID ${tidHex} — ${p.name}`;
+    addS06PresetSelect.appendChild(opt);
+  });
+}
+
+function updateS06Counter() {
+  if (!s06Counter) return;
+  const enabled = !s06EnableCheckbox || s06EnableCheckbox.checked;
+  s06Counter.textContent = enabled
+    ? `Активно тестов: ${activeS06Tests.length} / ${MAX_S06_TESTS}`
+    : 'Service 06: выключен';
+}
+
+function renderS06Cards() {
+  if (!s06Grid) return;
+  const isEnabled = !s06EnableCheckbox || s06EnableCheckbox.checked;
+  s06Grid.innerHTML = '';
+
+  activeS06Tests.forEach((t, idx) => {
+    const midHex = '0x' + t.mid.toString(16).toUpperCase().padStart(2, '0');
+    const tidHex = '0x' + t.tid.toString(16).toUpperCase().padStart(2, '0');
+    const uasHex = '0x' + t.uasid.toString(16).toUpperCase().padStart(2, '0');
+
+    const card = document.createElement('div');
+    card.className = `pid-card${isEnabled ? '' : ' disabled-card'}`;
+
+    card.innerHTML = `
+      <div class="card-header">
+        <div class="card-title-wrap">
+          <div class="card-badges">
+            <span class="pid-hex-tag">MID ${midHex}</span>
+            <span class="pid-bits-tag">TID ${tidHex} • UAS ${uasHex}</span>
+            <span class="pid-name">${t.name}</span>
+          </div>
+          <span class="hint">Поля (uint16 raw 0..65535): Value / MinLimit / MaxLimit</span>
+        </div>
+        <button type="button" class="remove-btn" title="Удалить тест">×</button>
+      </div>
+
+      <div class="dyn-row" style="display:flex; align-items:center; gap:6px; margin-top:4px;">
+        <input type="number" id="s06_val_${idx}" min="0" max="65535" step="1" value="${t.val}" title="Test Value (raw)" ${isEnabled ? '' : 'disabled'} style="flex:1; min-width:0;">
+        <span style="opacity:0.55; font-size:11px;">[</span>
+        <input type="number" id="s06_min_${idx}" min="0" max="65535" step="1" value="${t.min}" title="Min Limit (raw)" ${isEnabled ? '' : 'disabled'} style="flex:1; min-width:0;">
+        <span style="opacity:0.55;">..</span>
+        <input type="number" id="s06_max_${idx}" min="0" max="65535" step="1" value="${t.max}" title="Max Limit (raw)" ${isEnabled ? '' : 'disabled'} style="flex:1; min-width:0;">
+        <span style="opacity:0.55; font-size:11px;">]</span>
+      </div>
+
+      <span id="s06_badge_${idx}" class="phys-badge" style="margin-top:6px; display:inline-block;"></span>
+    `;
+
+    s06Grid.appendChild(card);
+
+    const valEl = document.getElementById(`s06_val_${idx}`);
+    const minEl = document.getElementById(`s06_min_${idx}`);
+    const maxEl = document.getElementById(`s06_max_${idx}`);
+    const badgeEl = document.getElementById(`s06_badge_${idx}`);
+
+    const syncTest = () => {
+      const v = Number(valEl.value);
+      const mn = Number(minEl.value);
+      const mx = Number(maxEl.value);
+
+      if (!Number.isInteger(v) || v < 0 || v > 65535 ||
+          !Number.isInteger(mn) || mn < 0 || mn > 65535 ||
+          !Number.isInteger(mx) || mx < 0 || mx > 65535) {
+        badgeEl.textContent = 'Ошибка: допустимо 0..65535';
+        badgeEl.classList.add('error');
+        return;
+      }
+
+      t.val = v;
+      t.min = mn;
+      t.max = mx;
+
+      const isPass = (v >= mn && v <= mx);
+      badgeEl.classList.toggle('error', !isPass);
+      badgeEl.textContent = `${isPass ? '✅ PASS' : '❌ FAIL'}: ${formatS06Physical(t.uasid, v)}  (${formatS06Physical(t.uasid, mn)} .. ${formatS06Physical(t.uasid, mx)})`;
+    };
+
+    valEl.addEventListener('input', syncTest);
+    minEl.addEventListener('input', syncTest);
+    maxEl.addEventListener('input', syncTest);
+
+    card.querySelector('.remove-btn').addEventListener('click', () => {
+      activeS06Tests.splice(idx, 1);
+      renderS06Cards();
+    });
+
+    syncTest();
+  });
+
+  updateS06Counter();
+}
+
+if (s06EnableCheckbox) s06EnableCheckbox.addEventListener('change', renderS06Cards);
+if (addS06PresetBtn) {
+  addS06PresetBtn.addEventListener('click', () => {
+    if (activeS06Tests.length >= MAX_S06_TESTS) {
+      setStatus(`Достигнут лимит тестов Service 06 (${MAX_S06_TESTS} шт.)`, 'error');
+      return;
+    }
+    const p = ALL_S06_PRESETS[Number(addS06PresetSelect.value) || 0];
+    if (!p) return;
+    if (activeS06Tests.some((t) => t.mid === p.mid && t.tid === p.tid)) {
+      setStatus(`Тест MID 0x${p.mid.toString(16).toUpperCase()} / TID 0x${p.tid.toString(16).toUpperCase()} уже добавлен`, 'error');
+      return;
+    }
+    activeS06Tests.push({
+      mid: p.mid,
+      tid: p.tid,
+      uasid: p.uasid,
+      val: p.defaultVal,
+      min: p.defaultMin,
+      max: p.defaultMax,
+      name: p.name
+    });
+    renderS06Cards();
+    setStatus(`Добавлен тест Service 06: ${p.name}`);
+  });
+}
+if (resetS06Btn) {
+  resetS06Btn.addEventListener('click', () => {
+    initDefaultService06();
+    renderS06Cards();
+    setStatus('Список тестов Service 06 восстановлен по умолчанию');
+  });
+}
+
 // Сбор полной конфигурации: автомобиль + значения PID (пересчёт из физических единиц в сырые SAE J1979)
 function validateAndCollectSettings() {
   const pids = {};
@@ -1218,6 +1389,18 @@ function validateAndCollectSettings() {
     });
   }
 
+  const service06 = (!s06EnableCheckbox || s06EnableCheckbox.checked)
+  ? activeS06Tests.map((t) => ({
+      mid: t.mid,
+      tid: t.tid,
+      uasid: t.uasid,
+      val: Number(t.val) & 0xFFFF,
+      min: Number(t.min) & 0xFFFF,
+      max: Number(t.max) & 0xFFFF,
+      name: t.name
+    }))
+  : [];
+
   const makeCode = Number(makeSelect.value);
   const vehicleObj = VEHICLES.find((v) => v.code === makeCode);
 
@@ -1234,7 +1417,8 @@ function validateAndCollectSettings() {
     freezeFrame,
     service05,
     pendingDtcs: [...pendingDtcs],
-    permanentDtcs: [...permanentDtcs]
+    permanentDtcs: [...permanentDtcs],
+    service06
   };
 }
 
@@ -1363,7 +1547,21 @@ function applySettings(loadedData) {
     document.getElementById('service0AAccordion').open = true;
   }
 
+  if (Array.isArray(loadedData.service06)) {
+  if (s06EnableCheckbox) s06EnableCheckbox.checked = loadedData.service06.length > 0;
+  activeS06Tests = loadedData.service06.slice(0, MAX_S06_TESTS).map((t) => ({
+    mid: Number(t.mid) & 0xFF,
+    tid: Number(t.tid) & 0xFF,
+    uasid: Number(t.uasid) & 0xFF,
+    val: Number(t.val) & 0xFFFF,
+    min: Number(t.min) & 0xFFFF,
+    max: Number(t.max) & 0xFFFF,
+    name: t.name || `MID 0x${Number(t.mid).toString(16).toUpperCase().padStart(2, '0')} / TID 0x${Number(t.tid).toString(16).toUpperCase().padStart(2, '0')}`
+    }));
+  }
+
   renderS05Cards();
+  renderS06Cards();
   renderPidCards();
   renderFreezeFrameSummary();
 }
@@ -1582,9 +1780,23 @@ if (previewBinBtn) {
             lines: [`<b>Service 0A — Permanent DTC (${count} шт.):</b>  ${toHexLine(permBlock)}`]
           });
           offset += 2 + count * 2;
+        } 
+        // Service 06 — On-Board Monitoring
+        else if (tag === 0x06) {
+          const lines = [`<b>Service 06 — On-Board Monitoring (${count} тестов):</b>  ${toHexLine(bytes.slice(offset, offset + 2))}`];
+          offset += 2;
+          for (let i = 0; i < count && offset + 9 <= bytes.length; i++) {
+            const midHex = '0x' + bytes[offset].toString(16).toUpperCase().padStart(2, '0');
+            const tidHex = '0x' + bytes[offset + 1].toString(16).toUpperCase().padStart(2, '0');
+            const rec = bytes.slice(offset, offset + 9);
+            lines.push(`MID ${midHex} TID ${tidHex}:  ${toHexLine(rec)}`);
+            offset += 9;
+          }
+          sections.push({ service: 0x06, lines });
         } else {
           break;
         }
+        
       }
 
       // Сортируем секции строго по возрастанию номера сервиса (0x01 -> 0x02 -> 0x03 -> 0x05 -> 0x07 -> 0x09 -> 0x0A)
@@ -2066,4 +2278,6 @@ fillDtcSelectElement(presetPendingDtcSelect);
 fillDtcSelectElement(presetPermDtcSelect);
 renderPendingDtcChips();
 renderPermDtcChips();
+initS06PresetDropdown();
+renderS06Cards();
 loadPorts();

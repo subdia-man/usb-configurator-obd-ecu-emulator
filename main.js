@@ -2,7 +2,14 @@ const { app, BrowserWindow, ipcMain, dialog } = require('electron');
 const path = require('path');
 const fs = require('fs/promises');
 const { SerialPort } = require('serialport');
-const { SERVICE_01_PIDS, SERVICE_09_PIDS, SERVICE_05_SENSORS, SERVICE_05_TIDS } = require('./pids');
+const {
+  SERVICE_01_PIDS,
+  SERVICE_09_PIDS,
+  SERVICE_05_SENSORS,
+  SERVICE_05_TIDS,
+  SERVICE_06_UAS,
+  SERVICE_06_PRESETS
+} = require('./pids');
 const { VEHICLE_CATALOG, encodeModelAscii8 } = require('./vehicles');
 
 let mainWindow;
@@ -596,6 +603,28 @@ function buildBinaryPayload(settings) {
     chunks.push(permBuf);
   }
 
+  // 9. Опциональный хвостовой блок Service 06 (On-Board Monitoring Test Results)
+  const s06List = Array.isArray(settings.service06) ? settings.service06 : [];
+  if (s06List.length > 0) {
+    if (s06List.length > 24) {
+      throw new Error('Максимальное количество тестов Service 06 в одном профиле — 24');
+    }
+    const s06Buf = Buffer.alloc(2 + s06List.length * 9);
+    s06Buf.writeUInt8(0x06, 0);
+    s06Buf.writeUInt8(s06List.length, 1);
+
+    s06List.forEach((t, idx) => {
+      const base = 2 + idx * 9;
+      s06Buf.writeUInt8(Number(t.mid) & 0xFF, base);
+      s06Buf.writeUInt8(Number(t.tid) & 0xFF, base + 1);
+      s06Buf.writeUInt8(Number(t.uasid) & 0xFF, base + 2);
+      s06Buf.writeUInt16BE(Number(t.val) & 0xFFFF, base + 3);
+      s06Buf.writeUInt16BE(Number(t.min) & 0xFFFF, base + 5);
+      s06Buf.writeUInt16BE(Number(t.max) & 0xFFFF, base + 7);
+    });
+    chunks.push(s06Buf);
+  }
+
   return Buffer.concat(chunks);
 }
 
@@ -1113,6 +1142,35 @@ function parseBinaryPayload(buf) {
     }
   }
 
+  // Проверяем наличие хвостового блока Service 06 (On-Board Monitoring Test Results)
+  const service06 = [];
+  if (offset + 2 <= buf.length && buf.readUInt8(offset) === 0x06) {
+    const s06Count = buf.readUInt8(offset + 1);
+    offset += 2;
+
+    for (let i = 0; i < s06Count; i++) {
+      if (offset + 9 > buf.length) break;
+      const mid   = buf.readUInt8(offset);
+      const tid   = buf.readUInt8(offset + 1);
+      const uasid = buf.readUInt8(offset + 2);
+      const val   = buf.readUInt16BE(offset + 3);
+      const min   = buf.readUInt16BE(offset + 5);
+      const max   = buf.readUInt16BE(offset + 7);
+      offset += 9;
+
+      const preset = SERVICE_06_PRESETS.find((p) => p.mid === mid && p.tid === tid);
+      service06.push({
+        mid,
+        tid,
+        uasid,
+        val,
+        min,
+        max,
+        name: preset ? preset.name : `Monitor 0x${mid.toString(16).toUpperCase().padStart(2, '0')} / TID 0x${tid.toString(16).toUpperCase().padStart(2, '0')}`
+      });
+    }
+  }
+
   return {
     vehicle: { makeCode, model },
     pids,
@@ -1122,7 +1180,8 @@ function parseBinaryPayload(buf) {
     freezeFrame,
     service05,
     pendingDtcs,
-    permanentDtcs
+    permanentDtcs,
+    service06
   };
 
 }
