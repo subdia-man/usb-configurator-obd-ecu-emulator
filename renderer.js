@@ -49,6 +49,26 @@ const clearDtcBtn = document.getElementById('clearDtcsBtn');
 const dtcCounter = document.getElementById('dtcCounter');
 const dtcList = document.getElementById('dtcList');
 
+// Service 07 (Pending DTC) и Service 0A (Permanent DTC)
+const pendingDtcs = [];
+const permanentDtcs = [];
+
+const presetPendingDtcSelect = document.getElementById('presetPendingDtcSelect');
+const addPresetPendingDtcBtn = document.getElementById('addPresetPendingDtcBtn');
+const customPendingDtcInput = document.getElementById('customPendingDtcInput');
+const addCustomPendingDtcBtn = document.getElementById('addCustomPendingDtcBtn');
+const clearPendingDtcsBtn = document.getElementById('clearPendingDtcsBtn');
+const pendingDtcCounter = document.getElementById('pendingDtcCounter');
+const pendingDtcList = document.getElementById('pendingDtcList');
+
+const presetPermDtcSelect = document.getElementById('presetPermDtcSelect');
+const addPresetPermDtcBtn = document.getElementById('addPresetPermDtcBtn');
+const customPermDtcInput = document.getElementById('customPermDtcInput');
+const addCustomPermDtcBtn = document.getElementById('addCustomPermDtcBtn');
+const clearPermDtcsBtn = document.getElementById('clearPermDtcsBtn');
+const permDtcCounter = document.getElementById('permDtcCounter');
+const permDtcList = document.getElementById('permDtcList');
+
 // Service 02 (Freeze Frame) элементы
 const ffCounter = document.getElementById('ffCounter');
 const captureFfBtn = document.getElementById('captureFfBtn');
@@ -1212,7 +1232,9 @@ function validateAndCollectSettings() {
     dtcs: [...activeDtcs],
     service09,
     freezeFrame,
-    service05
+    service05,
+    pendingDtcs: [...pendingDtcs],
+    permanentDtcs: [...permanentDtcs]
   };
 }
 
@@ -1304,7 +1326,7 @@ function applySettings(loadedData) {
   } else {
     freezeFrameState = null;
   }
-
+  // Восстановление Service 05 (Oxygen sensors)
   if (loadedData.service05 && Object.keys(loadedData.service05).length > 0) {
   if (s05EnableCheckbox) s05EnableCheckbox.checked = true;
   ALL_S05_SENSORS.forEach((sensor) => {
@@ -1321,6 +1343,26 @@ function applySettings(loadedData) {
   } else if (loadedData.service05 !== undefined) {
     if (s05EnableCheckbox) s05EnableCheckbox.checked = false;
   }
+
+  // Восстановление Service 07 (Pending DTCs)
+  pendingDtcs.length = 0;
+  if (Array.isArray(loadedData.pendingDtcs)) {
+    loadedData.pendingDtcs.slice(0, MAX_DTCS).forEach((c) => pendingDtcs.push(String(c).toUpperCase()));
+  }
+  renderPendingDtcChips();
+  if (pendingDtcs.length > 0 && document.getElementById('service07Accordion')) {
+    document.getElementById('service07Accordion').open = true;
+  }
+  // Восстановление Service 0A (Permanent DTCs)
+  permanentDtcs.length = 0;
+  if (Array.isArray(loadedData.permanentDtcs)) {
+    loadedData.permanentDtcs.slice(0, MAX_DTCS).forEach((c) => permanentDtcs.push(String(c).toUpperCase()));
+  }
+  renderPermDtcChips();
+  if (permanentDtcs.length > 0 && document.getElementById('service0AAccordion')) {
+    document.getElementById('service0AAccordion').open = true;
+  }
+
   renderS05Cards();
   renderPidCards();
   renderFreezeFrameSummary();
@@ -1453,7 +1495,10 @@ if (previewBinBtn) {
       const pidCount = headerBytes[10];
       const isDynamicV2 = serviceByte === 0x81;
 
-      const parsedLines = [];
+      const sections = []; // { service: number, lines: string[] }
+
+      // Service 01 (Live Data)
+      const s01Lines = [`<b>Service 01 — Live Data (${pidCount} PID, ${isDynamicV2 ? 'V2 Dynamic' : 'V1 Static'}):</b>`];
       let offset = 11;
       for (let i = 0; i < pidCount && offset < bytes.length; i++) {
         const pidVal = (bytes[offset] << 8) | bytes[offset + 1];
@@ -1461,56 +1506,99 @@ if (previewBinBtn) {
         const recLen = isDynamicV2 ? (6 + len * 2) : (3 + len);
         const record = bytes.slice(offset, offset + recLen);
         const pidHex = '0x' + pidVal.toString(16).toUpperCase().padStart(4, '0');
-        parsedLines.push(`PID ${pidHex} (${isDynamicV2 ? 'DYN' : `${len}Б`}):  ${toHexLine(record)}`);
+        s01Lines.push(`PID ${pidHex} (${isDynamicV2 ? 'DYN' : `${len}Б`}):  ${toHexLine(record)}`);
         offset += recLen;
       }
+      sections.push({ service: 0x01, lines: s01Lines });
 
-      // Хвостовой блок Service 03 (DTC)
-      if (offset + 2 <= bytes.length && bytes[offset] === 0x03) {
-        const dtcCount = bytes[offset + 1];
-        const dtcBlock = bytes.slice(offset, offset + 2 + dtcCount * 2);
-        parsedLines.push(`<br><b>Service 03 (${dtcCount} DTC):</b>  ${toHexLine(dtcBlock)}`);
-        offset += 2 + dtcCount * 2;
-      }
-
-      // Хвостовой блок Service 09 (Vehicle Information)
-      if (offset + 2 <= bytes.length && bytes[offset] === 0x09) {
-        const s09Count = bytes[offset + 1];
-        parsedLines.push(`<br><b>Service 09 (${s09Count} PID):</b>  ${toHexLine(bytes.slice(offset, offset + 2))}`);
-        offset += 2;
-        for (let i = 0; i < s09Count && offset + 3 <= bytes.length; i++) {
-          const pidVal = (bytes[offset] << 8) | bytes[offset + 1];
-          const len = bytes[offset + 2];
-          const rec = bytes.slice(offset, offset + 3 + len);
-          const pidHex = '0x' + pidVal.toString(16).toUpperCase().padStart(4, '0');
-          parsedLines.push(`PID ${pidHex} (${len}Б):  ${toHexLine(rec)}`);
-          offset += 3 + len;
+      // Разбор всех хвостовых блоков в любом порядке следования в файле
+      while (offset + 2 <= bytes.length) {
+        const tag = bytes[offset];
+        const count = bytes[offset + 1];
+        // Service 02 — Freeze Frame
+        if (tag === 0x02) {
+          const lines = [`<b>Service 02 — Freeze Frame (${count} PID):</b>  ${toHexLine(bytes.slice(offset, offset + 2))}`];
+          offset += 2;
+          for (let i = 0; i < count && offset + 3 <= bytes.length; i++) {
+            const pidVal = (bytes[offset] << 8) | bytes[offset + 1];
+            const len = bytes[offset + 2];
+            const rec = bytes.slice(offset, offset + 3 + len);
+            const pidHex = '0x' + pidVal.toString(16).toUpperCase().padStart(4, '0');
+            lines.push(`FF PID ${pidHex} (${len}Б):  ${toHexLine(rec)}`);
+            offset += 3 + len;
+          }
+          sections.push({ service: 0x02, lines });
+        } 
+        // Service 03 — Confirmed DTC
+        else if (tag === 0x03) {
+          const dtcBlock = bytes.slice(offset, offset + 2 + count * 2);
+          sections.push({
+            service: 0x03,
+            lines: [`<b>Service 03 — Confirmed DTC (${count} шт.):</b>  ${toHexLine(dtcBlock)}`]
+          });
+          offset += 2 + count * 2;
+        } 
+        // Service 05 — O2 Sensors
+        else if (tag === 0x05) {
+          const lines = [`<b>Service 05 — O2 Sensors (${count} записей):</b>  ${toHexLine(bytes.slice(offset, offset + 2))}`];
+          offset += 2;
+          for (let i = 0; i < count && offset + 3 <= bytes.length; i++) {
+            const sensorHex = '0x' + bytes[offset].toString(16).toUpperCase().padStart(2, '0');
+            const tidHex = '0x' + bytes[offset + 1].toString(16).toUpperCase().padStart(2, '0');
+            const rec = bytes.slice(offset, offset + 3);
+            lines.push(`O2 ${sensorHex} TID ${tidHex}:  ${toHexLine(rec)}`);
+            offset += 3;
+          }
+          sections.push({ service: 0x05, lines });
+        } 
+        // Service 07 — Pending DTC
+        else if (tag === 0x07) {
+          const pBlock = bytes.slice(offset, offset + 2 + count * 2);
+          sections.push({
+            service: 0x07,
+            lines: [`<b>Service 07 — Pending DTC (${count} шт.):</b>  ${toHexLine(pBlock)}`]
+          });
+          offset += 2 + count * 2;
+        } 
+        // Service 09 — Vehicle Info
+        else if (tag === 0x09) {
+          const lines = [`<b>Service 09 — Vehicle Info (${count} PID):</b>  ${toHexLine(bytes.slice(offset, offset + 2))}`];
+          offset += 2;
+          for (let i = 0; i < count && offset + 3 <= bytes.length; i++) {
+            const pidVal = (bytes[offset] << 8) | bytes[offset + 1];
+            const len = bytes[offset + 2];
+            const rec = bytes.slice(offset, offset + 3 + len);
+            const pidHex = '0x' + pidVal.toString(16).toUpperCase().padStart(4, '0');
+            lines.push(`PID ${pidHex} (${len}Б):  ${toHexLine(rec)}`);
+            offset += 3 + len;
+          }
+          sections.push({ service: 0x09, lines });
+        } 
+        // Service 0A — Permanent DTC
+        else if (tag === 0x0A) {
+          const permBlock = bytes.slice(offset, offset + 2 + count * 2);
+          sections.push({
+            service: 0x0A,
+            lines: [`<b>Service 0A — Permanent DTC (${count} шт.):</b>  ${toHexLine(permBlock)}`]
+          });
+          offset += 2 + count * 2;
+        } else {
+          break;
         }
       }
 
-      // Хвостовой блок Service 02 (Freeze Frame)
-      if (offset + 2 <= bytes.length && bytes[offset] === 0x02) {
-        const ffCount = bytes[offset + 1];
-        parsedLines.push(`<br><b>Service 02 — Freeze Frame (${ffCount} PID):</b>  ${toHexLine(bytes.slice(offset, offset + 2))}`);
-        offset += 2;
-        for (let i = 0; i < ffCount && offset + 3 <= bytes.length; i++) {
-          const pidVal = (bytes[offset] << 8) | bytes[offset + 1];
-          const len = bytes[offset + 2];
-          const rec = bytes.slice(offset, offset + 3 + len);
-          const pidHex = '0x' + pidVal.toString(16).toUpperCase().padStart(4, '0');
-          parsedLines.push(`FF PID ${pidHex} (${len}Б):  ${toHexLine(rec)}`);
-          offset += 3 + len;
-        }
-      }
+      // Сортируем секции строго по возрастанию номера сервиса (0x01 -> 0x02 -> 0x03 -> 0x05 -> 0x07 -> 0x09 -> 0x0A)
+      sections.sort((a, b) => a.service - b.service);
+      const parsedLines = sections.map((sec) => sec.lines.join('<br>'));
 
       hexModalBody.innerHTML = `
         <div class="hex-section-title">1. Заголовок файла (11 байт: Марка[1] + Модель[8] + Сервис[1] + Кол-во PID[1])</div>
         <div class="hex-block">${toHexLine(headerBytes)}</div>
 
-        <div class="hex-section-title">2. Записи параметров (${isDynamicV2 ? 'V2 Dynamic' : 'V1 Static'} + DTC + Service 09)</div>
-        <div class="hex-block">${parsedLines.join('<br>')}</div>
+        <div class="hex-section-title">2. Записи параметров</div>
+        <div class="hex-block">${parsedLines.join('<br><br>')}</div>
 
-        <div class="hex-section-title">3. Полный сплошной дамп (как уйдет в файл)</div>
+        <div class="hex-section-title">3. Полный сплошной дамп</div>
         <div class="hex-block">${lastRawHexDump}</div>
       `;
 
@@ -1811,6 +1899,122 @@ function renderDtcChips() {
   });
 }
 
+function fillDtcSelectElement(selectEl) {
+  if (!selectEl) return;
+  selectEl.innerHTML = '';
+  COMMON_DTCS.forEach((item) => {
+    const opt = document.createElement('option');
+    opt.value = item.code;
+    opt.textContent = `${item.code} — ${item.desc}`;
+    selectEl.appendChild(opt);
+  });
+}
+
+function renderExtraDtcChips(listArr, listEl, counterEl, labelPrefix, accentHex, bgRgba) {
+  if (!listEl || !counterEl) return;
+  counterEl.textContent = `${labelPrefix}: ${listArr.length} / ${MAX_DTCS}`;
+  listEl.innerHTML = '';
+
+  if (listArr.length === 0) {
+    listEl.innerHTML = `<span class="hint" style="font-size: 12px;">Нет кодов в ${labelPrefix}</span>`;
+    return;
+  }
+
+  listArr.forEach((code, idx) => {
+    const found = COMMON_DTCS.find((d) => d.code === code);
+    const chip = document.createElement('div');
+    chip.title = found ? found.desc : 'Пользовательский код DTC';
+    chip.style.cssText = `display: inline-flex; align-items: center; gap: 6px; padding: 5px 10px; border-radius: 6px; border: 1px solid ${accentHex}; background: ${bgRgba}; font-family: monospace; font-weight: 700; font-size: 13px;`;
+    chip.innerHTML = `
+      <span style="color: ${accentHex};">${code}</span>
+      ${found ? `<span style="font-family: sans-serif; font-weight: 400; font-size: 11px; opacity: 0.85; max-width: 190px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">${found.desc}</span>` : ''}
+      <button type="button" style="border: none; background: transparent; color: ${accentHex}; font-weight: 700; cursor: pointer; padding: 0 2px; font-size: 14px;">×</button>
+    `;
+    chip.querySelector('button').addEventListener('click', () => {
+      listArr.splice(idx, 1);
+      renderExtraDtcChips(listArr, listEl, counterEl, labelPrefix, accentHex, bgRgba);
+    });
+    listEl.appendChild(chip);
+  });
+}
+
+function renderPendingDtcChips() {
+  renderExtraDtcChips(pendingDtcs, pendingDtcList, pendingDtcCounter, 'Pending DTC', '#f59e0b', 'rgba(245, 158, 11, 0.12)');
+}
+
+function renderPermDtcChips() {
+  renderExtraDtcChips(permanentDtcs, permDtcList, permDtcCounter, 'Permanent DTC', '#c084fc', 'rgba(192, 132, 252, 0.12)');
+}
+
+function addExtraDtcCode(rawCode, listArr, renderFn, serviceLabel) {
+  const code = normalizeDtcCode(rawCode);
+  if (!isValidDtcCode(code)) {
+    setStatus(`Некорректный формат DTC "${rawCode}". Пример: P0300, C0035, B0100, U0100`, 'error');
+    return;
+  }
+  if (listArr.includes(code)) {
+    setStatus(`Ошибка ${code} уже есть в списке ${serviceLabel}`, 'error');
+    return;
+  }
+  if (listArr.length >= MAX_DTCS) {
+    setStatus(`Достигнут лимит ошибок в ${serviceLabel} (${MAX_DTCS} шт.)`, 'error');
+    return;
+  }
+  listArr.push(code);
+  renderFn();
+  setStatus(`Добавлен код ${code} в ${serviceLabel}`);
+}
+
+// Обработчики кнопок Service 07 (Pending DTC)
+if (addPresetPendingDtcBtn) addPresetPendingDtcBtn.addEventListener('click', () => addExtraDtcCode(presetPendingDtcSelect.value, pendingDtcs, renderPendingDtcChips, 'Service 07'));
+if (addCustomPendingDtcBtn) {
+  addCustomPendingDtcBtn.addEventListener('click', () => {
+    addExtraDtcCode(customPendingDtcInput.value, pendingDtcs, renderPendingDtcChips, 'Service 07');
+    customPendingDtcInput.value = '';
+  });
+}
+if (customPendingDtcInput) {
+  customPendingDtcInput.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      addExtraDtcCode(customPendingDtcInput.value, pendingDtcs, renderPendingDtcChips, 'Service 07');
+      customPendingDtcInput.value = '';
+    }
+  });
+}
+if (clearPendingDtcsBtn) {
+  clearPendingDtcsBtn.addEventListener('click', () => {
+    pendingDtcs.length = 0;
+    renderPendingDtcChips();
+    setStatus('Список Pending DTC (Service 07) очищен');
+  });
+}
+
+// Обработчики кнопок Service 0A (Permanent DTC)
+if (addPresetPermDtcBtn) addPresetPermDtcBtn.addEventListener('click', () => addExtraDtcCode(presetPermDtcSelect.value, permanentDtcs, renderPermDtcChips, 'Service 0A'));
+if (addCustomPermDtcBtn) {
+  addCustomPermDtcBtn.addEventListener('click', () => {
+    addExtraDtcCode(customPermDtcInput.value, permanentDtcs, renderPermDtcChips, 'Service 0A');
+    customPermDtcInput.value = '';
+  });
+}
+if (customPermDtcInput) {
+  customPermDtcInput.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      addExtraDtcCode(customPermDtcInput.value, permanentDtcs, renderPermDtcChips, 'Service 0A');
+      customPermDtcInput.value = '';
+    }
+  });
+}
+if (clearPermDtcsBtn) {
+  clearPermDtcsBtn.addEventListener('click', () => {
+    permanentDtcs.length = 0;
+    renderPermDtcChips();
+    setStatus('Список Permanent DTC (Service 0A) очищен');
+  });
+}
+
 window.api.onSerialLog((entry) => {
   totalLoggedPackets++;
   logCountBadge.textContent = `Пакетов: ${totalLoggedPackets}`;
@@ -1858,4 +2062,8 @@ renderDtcChips();
 renderS09Cards();
 renderFreezeFrameSummary();
 renderS05Cards();
+fillDtcSelectElement(presetPendingDtcSelect);
+fillDtcSelectElement(presetPermDtcSelect);
+renderPendingDtcChips();
+renderPermDtcChips();
 loadPorts();
