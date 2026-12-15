@@ -113,6 +113,20 @@ const resetS06Btn = document.getElementById('resetS06Btn');
 const s06Grid = document.getElementById('s06Grid');
 const MAX_S06_TESTS = 24;
 
+const connModeSelect = document.getElementById('connModeSelect');
+const usbConnFields = document.getElementById('usbConnFields');
+const wifiConnFields = document.getElementById('wifiConnFields');
+const wifiHostInput = document.getElementById('wifiHostInput');
+const wifiPortInput = document.getElementById('wifiPortInput');
+
+if (connModeSelect) {
+  connModeSelect.addEventListener('change', () => {
+    const isWifi = connModeSelect.value === 'wifi';
+    if (usbConnFields) usbConnFields.style.display = isWifi ? 'none' : 'flex';
+    if (wifiConnFields) wifiConnFields.style.display = isWifi ? 'flex' : 'none';
+  });
+}
+
 let activeS06Tests = [];
 
 function initDefaultService06() {
@@ -333,15 +347,21 @@ function setProgress(percent) {
 
 function updateConnectionUI(connected) {
   isConnected = connected;
+  const isWifi = connModeSelect && connModeSelect.value === 'wifi';
 
   if (connected) {
     connectBtn.textContent = 'Отключиться';
     connectBtn.classList.add('connected');
     connIndicator.classList.add('online');
-    connIndicatorText.textContent = `ACTIVE • ${portSelect.value}`;
+    connIndicatorText.textContent = isWifi
+      ? `WIFI • ${wifiHostInput.value.trim()}:${wifiPortInput.value.trim()}`
+      : `ACTIVE • ${portSelect.value}`;
+    if (connModeSelect) connModeSelect.disabled = true;
     portSelect.disabled = true;
     baudSelect.disabled = true;
     refreshBtn.disabled = true;
+    if (wifiHostInput) wifiHostInput.disabled = true;
+    if (wifiPortInput) wifiPortInput.disabled = true;
     fetchEcuBtn.disabled = false;
     sendBtn.disabled = false;
   } else {
@@ -349,9 +369,12 @@ function updateConnectionUI(connected) {
     connectBtn.classList.remove('connected');
     connIndicator.classList.remove('online');
     connIndicatorText.textContent = 'LINK OFFLINE';
+    if (connModeSelect) connModeSelect.disabled = false;
     portSelect.disabled = false;
     baudSelect.disabled = false;
     refreshBtn.disabled = false;
+    if (wifiHostInput) wifiHostInput.disabled = false;
+    if (wifiPortInput) wifiPortInput.disabled = false;
     fetchEcuBtn.disabled = true;
     sendBtn.disabled = true;
   }
@@ -363,24 +386,38 @@ window.api.onDisconnected((reason) => {
 });
 
 connectBtn.addEventListener('click', async () => {
-  if (!isConnected) {
-    if (!portSelect.value) {
+    if (!isConnected) {
+    const isWifi = connModeSelect && connModeSelect.value === 'wifi';
+
+    if (!isWifi && !portSelect.value) {
       setStatus('Ошибка: выберите COM-порт!', 'error');
+      return;
+    }
+    if (isWifi && !wifiHostInput.value.trim()) {
+      setStatus('Ошибка: укажите IP-адрес RF-Bridge!', 'error');
       return;
     }
 
     connectBtn.disabled = true;
-    setStatus('Проверка связи с микроконтроллером (0xAA, 0x00, 0x06)...');
+    setStatus(
+      isWifi
+        ? `Подключение по Wi-Fi к ${wifiHostInput.value.trim()}:${wifiPortInput.value.trim()} (0xAA, 0x00, 0x06)...`
+        : 'Проверка связи с микроконтроллером (0xAA, 0x00, 0x06)...'
+    );
 
     try {
-      const result = await window.api.connectDevice({
-        portPath: portSelect.value,
-        baudRate: baudSelect.value
-      });
+      const payload = isWifi
+        ? { mode: 'wifi', wifiHost: wifiHostInput.value.trim(), wifiPort: Number(wifiPortInput.value) || 8888 }
+        : { mode: 'usb', portPath: portSelect.value, baudRate: baudSelect.value };
+
+      const result = await window.api.connectDevice(payload);
 
       if (result.success) {
         updateConnectionUI(true);
-        setStatus(`Связь установлена с ${portSelect.value} (ответ 0xAA, 0x00, 0x06)`, 'success');
+        const targetLabel = isWifi
+          ? `${wifiHostInput.value.trim()}:${wifiPortInput.value.trim()} (Wi-Fi)`
+          : portSelect.value;
+        setStatus(`Связь установлена с ${targetLabel} (ответ 0xAA, 0x00, 0x06)`, 'success');
       } else {
         updateConnectionUI(false);
         setStatus(result.error, 'error');

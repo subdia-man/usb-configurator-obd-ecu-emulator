@@ -750,20 +750,45 @@
     <!-- Ряд 1: COM-порт, Подключение, Индикатор, Тема и Логотип справа -->
     <div class="top-bar-row top-bar-row--header">
       <div class="bar-section" style="align-items: flex-end;">
+
         <div class="conn-group">
-          <label for="portSelect">COM-порт ЭБУ</label>
-          <div class="conn-controls">
-            <select id="portSelect" style="min-width: 190px; max-width: 240px;"></select>
-            <button type="button" id="refreshBtn" title="Обновить список портов">↻</button>
+          <label for="connModeSelect">Канал</label>
+          <select id="connModeSelect" style="width: 102px;">
+            <option value="usb" selected>🔌 USB</option>
+            <option value="wifi">📶 Wi-Fi</option>
+          </select>
+        </div>
+
+        <!-- Группа USB -->
+        <div id="usbConnFields" style="display: flex; align-items: flex-end; gap: 8px;">
+          <div class="conn-group">
+            <label for="portSelect">COM-порт ЭБУ</label>
+            <div class="conn-controls">
+              <select id="portSelect" style="min-width: 135px; max-width: 150px;"></select>
+              <button type="button" id="refreshBtn" title="Обновить список портов">↻</button>
+            </div>
+          </div>
+
+          <div class="conn-group">
+            <label for="baudSelect">Baud</label>
+            <select id="baudSelect" style="width: 82px;">
+              <option value="9600">9600</option>
+              <option value="115200" selected>115200</option>
+            </select>
           </div>
         </div>
 
-        <div class="conn-group">
-          <label for="baudSelect">Baud</label>
-          <select id="baudSelect" style="width: 92px;">
-            <option value="9600">9600</option>
-            <option value="115200" selected>115200</option>
-          </select>
+        <!-- Группа Wi-Fi (скрыта по умолчанию) -->
+        <div id="wifiConnFields" style="display: none; align-items: flex-end; gap: 10px;">
+          <div class="conn-group">
+            <label for="wifiHostInput">IP-адрес RF-Bridge</label>
+            <input type="text" id="wifiHostInput" value="192.168.4.1" placeholder="192.168.1.50" style="width: 150px; font-family: monospace;">
+          </div>
+
+          <div class="conn-group">
+            <label for="wifiPortInput">TCP Порт</label>
+            <input type="number" id="wifiPortInput" value="8888" min="1" max="65535" style="width: 82px; font-family: monospace;">
+          </div>
         </div>
 
         <button type="button" id="connectBtn">Подключиться</button>
@@ -780,7 +805,7 @@
       </div>
 
       <!-- Двустрочное название и плашка OBD-II справа -->
-      <div class="brand-compact">
+      <div class="brand-compact" style="flex-shrink: 0;">
         <div class="brand-compact__top">ECU Emulator</div>
         <div class="brand-compact__bottom">
           <span class="brand-compact__studio">Studio</span>
