@@ -2,7 +2,7 @@ const { app, BrowserWindow, ipcMain, dialog } = require('electron');
 const path = require('path');
 const fs = require('fs/promises');
 const { SerialPort } = require('serialport');
-const { SERVICE_01_PIDS, SERVICE_09_PIDS } = require('./pids');
+const { SERVICE_01_PIDS, SERVICE_09_PIDS, SERVICE_05_SENSORS, SERVICE_05_TIDS } = require('./pids');
 const { VEHICLE_CATALOG, encodeModelAscii8 } = require('./vehicles');
 
 let mainWindow;
@@ -546,6 +546,26 @@ function buildBinaryPayload(settings) {
     }
   }
 
+    // 6. Опциональный хвостовой блок Service 05 (O2 Sensor Monitoring: Bank 1 Sensor 1 & Sensor 2)
+  const s05Source = settings.service05 || {};
+  const s05Entries = [];
+
+  for (const sensor of SERVICE_05_SENSORS) {
+    const sensorObj = s05Source[sensor.hex];
+    if (!sensorObj) continue;
+
+    for (const item of SERVICE_05_TIDS) {
+      if (sensorObj[item.key] !== undefined) {
+        const rawVal = Number(sensorObj[item.key]) & 0xFF;
+        s05Entries.push(Buffer.from([sensor.id & 0xFF, item.tid & 0xFF, rawVal]));
+      }
+    }
+  }
+
+  if (s05Entries.length > 0) {
+    chunks.push(Buffer.from([0x05, s05Entries.length]), ...s05Entries);
+  }
+
   return Buffer.concat(chunks);
 }
 
@@ -961,7 +981,8 @@ function parseBinaryPayload(buf) {
       dtcs.push(decodeUint16ToDtc(word));
     }
   }
-    // Проверяем наличие хвостового блока Service 09 (Vehicle Information)
+  
+  // Проверяем наличие хвостового блока Service 09 (Vehicle Information)
   const service09 = {};
   if (offset + 2 <= buf.length && buf.readUInt8(offset) === 0x09) {
     const s09Count = buf.readUInt8(offset + 1);
@@ -977,8 +998,8 @@ function parseBinaryPayload(buf) {
       const pidHex = '0x' + pidNum.toString(16).toUpperCase().padStart(2, '0');
       const slice = buf.subarray(offset, offset + dataLen);
 
-        service09[`pid = ${pidHex}`] = slice.toString('hex').toUpperCase();
       if (spec && spec.type === 'hex') {
+        service09[`pid = ${pidHex}`] = slice.toString('hex').toUpperCase();
       } else {
         service09[`pid = ${pidHex}`] = slice.toString('ascii').replace(/\s+$/, '');
       }
@@ -998,8 +1019,8 @@ function parseBinaryPayload(buf) {
       if (offset + 3 > buf.length) break;
       const pidNum = buf.readUInt16BE(offset);
       const dataLen = buf.readUInt8(offset + 2);
-      if (offset + dataLen > buf.length) break;
       offset += 3;
+      if (offset + dataLen > buf.length) break;
 
       if (pidNum === 0x02 && dataLen === 2) {
         const word = buf.readUInt16BE(offset);
@@ -1009,10 +1030,30 @@ function parseBinaryPayload(buf) {
         ffPids[`pid = ${pidHex}`] = buf.readUIntBE(offset, dataLen);
       }
       offset += dataLen;
-
     }
+
     if (Object.keys(ffPids).length > 0 || ffDtc !== null) {
       freezeFrame = { dtc: ffDtc, pids: ffPids };
+    }
+  }
+
+  // Проверяем наличие хвостового блока Service 05 (O2 Sensor Monitoring)
+  const service05 = {};
+  if (offset + 2 <= buf.length && buf.readUInt8(offset) === 0x05) {
+    const s05Count = buf.readUInt8(offset + 1);
+    offset += 2;
+
+    for (let i = 0; i < s05Count; i++) {
+      if (offset + 3 > buf.length) break;
+      const sensorId = buf.readUInt8(offset);
+      const tidNum = buf.readUInt8(offset + 1);
+      const rawVal = buf.readUInt8(offset + 2);
+      offset += 3;
+
+      const sensorHex = '0x' + sensorId.toString(16).toUpperCase().padStart(2, '0');
+      const tidHex = '0x' + tidNum.toString(16).toUpperCase().padStart(2, '0');
+      if (!service05[sensorHex]) service05[sensorHex] = {};
+      service05[sensorHex][`tid = ${tidHex}`] = rawVal;
     }
   }
 
@@ -1022,7 +1063,8 @@ function parseBinaryPayload(buf) {
     dynamic,
     dtcs,
     service09,
-    freezeFrame
+    freezeFrame,
+    service05
   };
 
 }

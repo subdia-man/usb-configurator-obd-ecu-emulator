@@ -70,6 +70,32 @@ ALL_S09_PIDS.forEach((item) => {
   });
 });
 
+// Service 05 (O2 Sensor Monitoring)
+const ALL_S05_SENSORS = window.SERVICE_05_SENSORS || [];
+const ALL_S05_TIDS = window.SERVICE_05_TIDS || [];
+const s05Counter = document.getElementById('s05Counter');
+const s05EnableCheckbox = document.getElementById('s05EnableCheckbox');
+const s05SensorSelect = document.getElementById('s05SensorSelect');
+const resetS05Btn = document.getElementById('resetS05Btn');
+const s05Grid = document.getElementById('s05Grid');
+
+// Map<sensorId, Map<tid, rawVal>>
+const s05Values = new Map();
+
+function initDefaultService05(onlySensorId = null) {
+  ALL_S05_SENSORS.forEach((sensor) => {
+    if (onlySensorId !== null && sensor.id !== onlySensorId) return;
+    const tidMap = new Map();
+    ALL_S05_TIDS.forEach((item) => {
+      const defRaw = sensor.id === 0x01 ? item.defaultB1S1 : item.defaultB1S2;
+      tidMap.set(item.tid, defRaw);
+    });
+    s05Values.set(sensor.id, tidMap);
+  });
+}
+
+initDefaultService05();
+
 const MAX_SAVED_LOG_LINES = 5000;
 const logHistory = [];
 let activeUidHex = null;
@@ -956,6 +982,105 @@ function renderS09Cards() {
   updateS09Counter();
 }
 
+function updateS05Counter() {
+  if (!s05Counter) return;
+  const enabled = !s05EnableCheckbox || s05EnableCheckbox.checked;
+  if (!enabled) {
+    s05Counter.textContent = 'Service 05: выключен';
+    return;
+  }
+  const b1s1Cnt = s05Values.get(0x01)?.size || 0;
+  const b1s2Cnt = s05Values.get(0x02)?.size || 0;
+  s05Counter.textContent = `B1S1: ${b1s1Cnt} TID • B1S2: ${b1s2Cnt} TID`;
+}
+
+function initS05Selector() {
+  if (!s05SensorSelect) return;
+  s05SensorSelect.innerHTML = '';
+  ALL_S05_SENSORS.forEach((sensor) => {
+    const opt = document.createElement('option');
+    opt.value = sensor.id;
+    opt.textContent = `${sensor.hex} — ${sensor.name}`;
+    s05SensorSelect.appendChild(opt);
+  });
+}
+
+function renderS05Cards() {
+  if (!s05Grid || !s05SensorSelect) return;
+  const sensorId = Number(s05SensorSelect.value) || 0x01;
+  const tidMap = s05Values.get(sensorId) || new Map();
+  const isEnabled = !s05EnableCheckbox || s05EnableCheckbox.checked;
+
+  s05Grid.innerHTML = '';
+
+  ALL_S05_TIDS.forEach((item) => {
+    const rawVal = tidMap.has(item.tid) ? tidMap.get(item.tid) : (sensorId === 0x01 ? item.defaultB1S1 : item.defaultB1S2);
+    const physVal = item.rawToPhys(rawVal);
+
+    const card = document.createElement('div');
+    card.className = `pid-card${isEnabled ? '' : ' disabled-card'}`;
+
+    card.innerHTML = `
+      <div class="card-header">
+        <div class="card-title-wrap">
+          <div class="card-badges">
+            <span class="pid-hex-tag">${item.hex}</span>
+            <span class="pid-bits-tag">O2 ${sensorId === 0x01 ? 'B1S1' : 'B1S2'}</span>
+            <span class="pid-name">${item.name}</span>
+          </div>
+          <span class="hint">Диапазон: ${item.physMin}..${item.physMax} ${item.unit} • ${item.formulaHint}</span>
+        </div>
+      </div>
+      <div class="input-group">
+        <input type="number"
+               id="s05_input_${item.tid}"
+               min="${item.physMin}"
+               max="${item.physMax}"
+               step="${item.step}"
+               value="${physVal}"
+               ${isEnabled ? '' : 'disabled'}>
+      </div>
+      <span id="s05_badge_${item.tid}" class="phys-badge" style="margin-top:6px; display:inline-block;"></span>
+    `;
+
+    s05Grid.appendChild(card);
+
+    const inputEl = document.getElementById(`s05_input_${item.tid}`);
+    const badgeEl = document.getElementById(`s05_badge_${item.tid}`);
+
+    const updateBadge = () => {
+      const str = inputEl.value.trim().replace(',', '.');
+      const num = Number(str);
+      if (str === '' || !Number.isFinite(num) || num < item.physMin || num > item.physMax) {
+        badgeEl.textContent = `Вне диапазона (${item.physMin}..${item.physMax} ${item.unit})`;
+        badgeEl.classList.add('error');
+        return;
+      }
+      badgeEl.classList.remove('error');
+      const r = item.physToRaw(num);
+      tidMap.set(item.tid, r);
+      const hexStr = '0x' + r.toString(16).toUpperCase().padStart(2, '0');
+      badgeEl.textContent = `Raw: ${r}  [${hexStr}]`;
+    };
+
+    inputEl.addEventListener('input', updateBadge);
+    updateBadge();
+  });
+
+  updateS05Counter();
+}
+
+if (s05SensorSelect) s05SensorSelect.addEventListener('change', renderS05Cards);
+if (s05EnableCheckbox) s05EnableCheckbox.addEventListener('change', renderS05Cards);
+if (resetS05Btn) {
+  resetS05Btn.addEventListener('click', () => {
+    const sensorId = Number(s05SensorSelect?.value) || 0x01;
+    initDefaultService05(sensorId);
+    renderS05Cards();
+    setStatus(`Значения Service 05 для датчика 0x0${sensorId} сброшены по умолчанию`);
+  });
+}
+
 // Сбор полной конфигурации: автомобиль + значения PID (пересчёт из физических единиц в сырые SAE J1979)
 function validateAndCollectSettings() {
   const pids = {};
@@ -1055,6 +1180,24 @@ function validateAndCollectSettings() {
     };
   }
 
+  const service05 = {};
+  if (!s05EnableCheckbox || s05EnableCheckbox.checked) {
+    ALL_S05_SENSORS.forEach((sensor) => {
+      const tidMap = s05Values.get(sensor.id);
+      if (!tidMap || tidMap.size === 0) return;
+
+      const sensorObj = {};
+      ALL_S05_TIDS.forEach((item) => {
+        if (tidMap.has(item.tid)) {
+          sensorObj[item.key] = tidMap.get(item.tid);
+        }
+      });
+      if (Object.keys(sensorObj).length > 0) {
+        service05[sensor.hex] = sensorObj;
+      }
+    });
+  }
+
   const makeCode = Number(makeSelect.value);
   const vehicleObj = VEHICLES.find((v) => v.code === makeCode);
 
@@ -1068,7 +1211,8 @@ function validateAndCollectSettings() {
     dynamic,
     dtcs: [...activeDtcs],
     service09,
-    freezeFrame
+    freezeFrame,
+    service05
   };
 }
 
@@ -1146,7 +1290,7 @@ function applySettings(loadedData) {
     }
   });
   renderS09Cards();
-    // Восстановление Service 02 (Freeze Frame)
+  // Восстановление Service 02 (Freeze Frame)
   if (loadedData.freezeFrame && loadedData.freezeFrame.pids) {
     const restoredMap = new Map();
     for (const item of ALL_PIDS) {
@@ -1161,6 +1305,23 @@ function applySettings(loadedData) {
     freezeFrameState = null;
   }
 
+  if (loadedData.service05 && Object.keys(loadedData.service05).length > 0) {
+  if (s05EnableCheckbox) s05EnableCheckbox.checked = true;
+  ALL_S05_SENSORS.forEach((sensor) => {
+    const src = loadedData.service05[sensor.hex];
+    if (!src) return;
+    const tidMap = s05Values.get(sensor.id) || new Map();
+    ALL_S05_TIDS.forEach((item) => {
+      if (src[item.key] !== undefined) {
+        tidMap.set(item.tid, Number(src[item.key]) & 0xFF);
+      }
+    });
+    s05Values.set(sensor.id, tidMap);
+  });
+  } else if (loadedData.service05 !== undefined) {
+    if (s05EnableCheckbox) s05EnableCheckbox.checked = false;
+  }
+  renderS05Cards();
   renderPidCards();
   renderFreezeFrameSummary();
 }
@@ -1690,9 +1851,11 @@ window.api.onSerialLog((entry) => {
 // Инициализация интерфейса при запуске приложения
 refreshBtn.addEventListener('click', loadPorts);
 initVehicleSelectors();
+initS05Selector();
 initDtcPresets();
 renderPidCards();
 renderDtcChips();
 renderS09Cards();
 renderFreezeFrameSummary();
+renderS05Cards();
 loadPorts();
