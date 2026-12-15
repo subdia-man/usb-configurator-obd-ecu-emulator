@@ -886,6 +886,23 @@
       </div>
     </details>
 
+    <!-- Секция Service 07 — Ожидающие коды неисправностей (Pending DTC) -->
+    <details class="service-accordion" id="service07Accordion" style="margin-bottom: 12px; border: 1px solid var(--border-color, #2a3241); border-radius: 10px; background: var(--card-bg, rgba(255,255,255,0.02));">
+      <summary style="padding: 12px 16px; cursor: pointer; font-weight: 700; display: flex; align-items: center; justify-content: space-between; user-select: none;">
+        <span>🕒 Service 07 — Ожидающие неисправности (Pending DTC, макс. 16)</span>
+        <span id="pendingDtcCounter" style="font-size: 12px; opacity: 0.85;">Pending DTC: 0 / 16</span>
+      </summary>
+      <div style="padding: 0 16px 16px 16px; border-top: 1px solid var(--border-color, #2a3241);">
+        <div style="display: flex; align-items: center; gap: 8px; margin-top: 12px; margin-bottom: 12px; flex-wrap: wrap;">
+          <select id="presetPendingDtcSelect" style="flex: 2; min-width: 240px;"></select>
+          <button type="button" id="addPresetPendingDtcBtn">+ Из списка</button>
+          <input type="text" id="customPendingDtcInput" maxlength="5" placeholder="Код (напр. P0171)" style="width: 145px; text-transform: uppercase; font-family: monospace;">
+          <button type="button" id="addCustomPendingDtcBtn">+ Ввести код</button>
+          <button type="button" id="clearPendingDtcsBtn" style="border-color: #d97706; color: #f59e0b;">Очистить все</button>
+        </div>
+        <div id="pendingDtcList" style="display: flex; flex-wrap: wrap; gap: 8px;"></div>
+      </div>
+    </details>
     <!-- Секция Service 09 — Информация об автомобиле (Vehicle Information) -->
     <details class="service-accordion" id="service09Accordion" open style="margin-bottom: 8px; border: 1px solid var(--border-color, #2a3241); border-radius: 10px; background: var(--card-bg, rgba(255,255,255,0.02));">
       <summary style="padding: 12px 16px; cursor: pointer; font-weight: 700; display: flex; align-items: center; justify-content: space-between; user-select: none;">
@@ -896,8 +913,25 @@
         <div id="s09Grid" class="pid-grid"></div>
       </div>
     </details>
+  
+    <!-- Секция Service 0A — Постоянные коды неисправностей (Permanent DTC) -->
+    <details class="service-accordion" id="service0AAccordion" style="margin-bottom: 12px; border: 1px solid var(--border-color, #2a3241); border-radius: 10px; background: var(--card-bg, rgba(255,255,255,0.02));">
+      <summary style="padding: 12px 16px; cursor: pointer; font-weight: 700; display: flex; align-items: center; justify-content: space-between; user-select: none;">
+        <span>🔒 Service 0A — Постоянные неисправности (Permanent DTC, не стираются Service 04)</span>
+        <span id="permDtcCounter" style="font-size: 12px; opacity: 0.85;">Permanent DTC: 0 / 16</span>
+      </summary>
+      <div style="padding: 0 16px 16px 16px; border-top: 1px solid var(--border-color, #2a3241);">
+        <div style="display: flex; align-items: center; gap: 8px; margin-top: 12px; margin-bottom: 12px; flex-wrap: wrap;">
+          <select id="presetPermDtcSelect" style="flex: 2; min-width: 240px;"></select>
+          <button type="button" id="addPresetPermDtcBtn">+ Из списка</button>
+          <input type="text" id="customPermDtcInput" maxlength="5" placeholder="Код (напр. P0420)" style="width: 145px; text-transform: uppercase; font-family: monospace;">
+          <button type="button" id="addCustomPermDtcBtn">+ Ввести код</button>
+          <button type="button" id="clearPermDtcsBtn" style="border-color: #9333ea; color: #c084fc;">Очистить все</button>
+        </div>
+        <div id="permDtcList" style="display: flex; flex-wrap: wrap; gap: 8px;"></div>
+      </div>
+    </details>
   </div>
-
   <!-- Нижняя панель с кнопками (всегда прижата над терминалом) -->
   <div class="footer-panel" style="flex-shrink: 0;">
     <div class="footer-top">

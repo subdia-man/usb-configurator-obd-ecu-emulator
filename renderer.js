@@ -49,6 +49,26 @@ const clearDtcBtn = document.getElementById('clearDtcsBtn');
 const dtcCounter = document.getElementById('dtcCounter');
 const dtcList = document.getElementById('dtcList');
 
+// Service 07 (Pending DTC) и Service 0A (Permanent DTC)
+const pendingDtcs = [];
+const permanentDtcs = [];
+
+const presetPendingDtcSelect = document.getElementById('presetPendingDtcSelect');
+const addPresetPendingDtcBtn = document.getElementById('addPresetPendingDtcBtn');
+const customPendingDtcInput = document.getElementById('customPendingDtcInput');
+const addCustomPendingDtcBtn = document.getElementById('addCustomPendingDtcBtn');
+const clearPendingDtcsBtn = document.getElementById('clearPendingDtcsBtn');
+const pendingDtcCounter = document.getElementById('pendingDtcCounter');
+const pendingDtcList = document.getElementById('pendingDtcList');
+
+const presetPermDtcSelect = document.getElementById('presetPermDtcSelect');
+const addPresetPermDtcBtn = document.getElementById('addPresetPermDtcBtn');
+const customPermDtcInput = document.getElementById('customPermDtcInput');
+const addCustomPermDtcBtn = document.getElementById('addCustomPermDtcBtn');
+const clearPermDtcsBtn = document.getElementById('clearPermDtcsBtn');
+const permDtcCounter = document.getElementById('permDtcCounter');
+const permDtcList = document.getElementById('permDtcList');
+
 // Service 02 (Freeze Frame) элементы
 const ffCounter = document.getElementById('ffCounter');
 const captureFfBtn = document.getElementById('captureFfBtn');
@@ -1212,7 +1232,9 @@ function validateAndCollectSettings() {
     dtcs: [...activeDtcs],
     service09,
     freezeFrame,
-    service05
+    service05,
+    pendingDtcs: [...pendingDtcs],
+    permanentDtcs: [...permanentDtcs]
   };
 }
 
@@ -1304,7 +1326,7 @@ function applySettings(loadedData) {
   } else {
     freezeFrameState = null;
   }
-
+  // Восстановление Service 05 (Oxygen sensors)
   if (loadedData.service05 && Object.keys(loadedData.service05).length > 0) {
   if (s05EnableCheckbox) s05EnableCheckbox.checked = true;
   ALL_S05_SENSORS.forEach((sensor) => {
@@ -1321,6 +1343,26 @@ function applySettings(loadedData) {
   } else if (loadedData.service05 !== undefined) {
     if (s05EnableCheckbox) s05EnableCheckbox.checked = false;
   }
+
+  // Восстановление Service 07 (Pending DTCs)
+  pendingDtcs.length = 0;
+  if (Array.isArray(loadedData.pendingDtcs)) {
+    loadedData.pendingDtcs.slice(0, MAX_DTCS).forEach((c) => pendingDtcs.push(String(c).toUpperCase()));
+  }
+  renderPendingDtcChips();
+  if (pendingDtcs.length > 0 && document.getElementById('service07Accordion')) {
+    document.getElementById('service07Accordion').open = true;
+  }
+  // Восстановление Service 0A (Permanent DTCs)
+  permanentDtcs.length = 0;
+  if (Array.isArray(loadedData.permanentDtcs)) {
+    loadedData.permanentDtcs.slice(0, MAX_DTCS).forEach((c) => permanentDtcs.push(String(c).toUpperCase()));
+  }
+  renderPermDtcChips();
+  if (permanentDtcs.length > 0 && document.getElementById('service0AAccordion')) {
+    document.getElementById('service0AAccordion').open = true;
+  }
+
   renderS05Cards();
   renderPidCards();
   renderFreezeFrameSummary();
@@ -1811,6 +1853,122 @@ function renderDtcChips() {
   });
 }
 
+function fillDtcSelectElement(selectEl) {
+  if (!selectEl) return;
+  selectEl.innerHTML = '';
+  COMMON_DTCS.forEach((item) => {
+    const opt = document.createElement('option');
+    opt.value = item.code;
+    opt.textContent = `${item.code} — ${item.desc}`;
+    selectEl.appendChild(opt);
+  });
+}
+
+function renderExtraDtcChips(listArr, listEl, counterEl, labelPrefix, accentHex, bgRgba) {
+  if (!listEl || !counterEl) return;
+  counterEl.textContent = `${labelPrefix}: ${listArr.length} / ${MAX_DTCS}`;
+  listEl.innerHTML = '';
+
+  if (listArr.length === 0) {
+    listEl.innerHTML = `<span class="hint" style="font-size: 12px;">Нет кодов в ${labelPrefix}</span>`;
+    return;
+  }
+
+  listArr.forEach((code, idx) => {
+    const found = COMMON_DTCS.find((d) => d.code === code);
+    const chip = document.createElement('div');
+    chip.title = found ? found.desc : 'Пользовательский код DTC';
+    chip.style.cssText = `display: inline-flex; align-items: center; gap: 6px; padding: 5px 10px; border-radius: 6px; border: 1px solid ${accentHex}; background: ${bgRgba}; font-family: monospace; font-weight: 700; font-size: 13px;`;
+    chip.innerHTML = `
+      <span style="color: ${accentHex};">${code}</span>
+      ${found ? `<span style="font-family: sans-serif; font-weight: 400; font-size: 11px; opacity: 0.85; max-width: 190px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">${found.desc}</span>` : ''}
+      <button type="button" style="border: none; background: transparent; color: ${accentHex}; font-weight: 700; cursor: pointer; padding: 0 2px; font-size: 14px;">×</button>
+    `;
+    chip.querySelector('button').addEventListener('click', () => {
+      listArr.splice(idx, 1);
+      renderExtraDtcChips(listArr, listEl, counterEl, labelPrefix, accentHex, bgRgba);
+    });
+    listEl.appendChild(chip);
+  });
+}
+
+function renderPendingDtcChips() {
+  renderExtraDtcChips(pendingDtcs, pendingDtcList, pendingDtcCounter, 'Pending DTC', '#f59e0b', 'rgba(245, 158, 11, 0.12)');
+}
+
+function renderPermDtcChips() {
+  renderExtraDtcChips(permanentDtcs, permDtcList, permDtcCounter, 'Permanent DTC', '#c084fc', 'rgba(192, 132, 252, 0.12)');
+}
+
+function addExtraDtcCode(rawCode, listArr, renderFn, serviceLabel) {
+  const code = normalizeDtcCode(rawCode);
+  if (!isValidDtcCode(code)) {
+    setStatus(`Некорректный формат DTC "${rawCode}". Пример: P0300, C0035, B0100, U0100`, 'error');
+    return;
+  }
+  if (listArr.includes(code)) {
+    setStatus(`Ошибка ${code} уже есть в списке ${serviceLabel}`, 'error');
+    return;
+  }
+  if (listArr.length >= MAX_DTCS) {
+    setStatus(`Достигнут лимит ошибок в ${serviceLabel} (${MAX_DTCS} шт.)`, 'error');
+    return;
+  }
+  listArr.push(code);
+  renderFn();
+  setStatus(`Добавлен код ${code} в ${serviceLabel}`);
+}
+
+// Обработчики кнопок Service 07 (Pending DTC)
+if (addPresetPendingDtcBtn) addPresetPendingDtcBtn.addEventListener('click', () => addExtraDtcCode(presetPendingDtcSelect.value, pendingDtcs, renderPendingDtcChips, 'Service 07'));
+if (addCustomPendingDtcBtn) {
+  addCustomPendingDtcBtn.addEventListener('click', () => {
+    addExtraDtcCode(customPendingDtcInput.value, pendingDtcs, renderPendingDtcChips, 'Service 07');
+    customPendingDtcInput.value = '';
+  });
+}
+if (customPendingDtcInput) {
+  customPendingDtcInput.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      addExtraDtcCode(customPendingDtcInput.value, pendingDtcs, renderPendingDtcChips, 'Service 07');
+      customPendingDtcInput.value = '';
+    }
+  });
+}
+if (clearPendingDtcsBtn) {
+  clearPendingDtcsBtn.addEventListener('click', () => {
+    pendingDtcs.length = 0;
+    renderPendingDtcChips();
+    setStatus('Список Pending DTC (Service 07) очищен');
+  });
+}
+
+// Обработчики кнопок Service 0A (Permanent DTC)
+if (addPresetPermDtcBtn) addPresetPermDtcBtn.addEventListener('click', () => addExtraDtcCode(presetPermDtcSelect.value, permanentDtcs, renderPermDtcChips, 'Service 0A'));
+if (addCustomPermDtcBtn) {
+  addCustomPermDtcBtn.addEventListener('click', () => {
+    addExtraDtcCode(customPermDtcInput.value, permanentDtcs, renderPermDtcChips, 'Service 0A');
+    customPermDtcInput.value = '';
+  });
+}
+if (customPermDtcInput) {
+  customPermDtcInput.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      addExtraDtcCode(customPermDtcInput.value, permanentDtcs, renderPermDtcChips, 'Service 0A');
+      customPermDtcInput.value = '';
+    }
+  });
+}
+if (clearPermDtcsBtn) {
+  clearPermDtcsBtn.addEventListener('click', () => {
+    permanentDtcs.length = 0;
+    renderPermDtcChips();
+    setStatus('Список Permanent DTC (Service 0A) очищен');
+  });
+}
+
 window.api.onSerialLog((entry) => {
   totalLoggedPackets++;
   logCountBadge.textContent = `Пакетов: ${totalLoggedPackets}`;
@@ -1858,4 +2016,8 @@ renderDtcChips();
 renderS09Cards();
 renderFreezeFrameSummary();
 renderS05Cards();
+fillDtcSelectElement(presetPendingDtcSelect);
+fillDtcSelectElement(presetPermDtcSelect);
+renderPendingDtcChips();
+renderPermDtcChips();
 loadPorts();

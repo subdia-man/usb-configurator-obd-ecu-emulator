@@ -566,6 +566,36 @@ function buildBinaryPayload(settings) {
     chunks.push(Buffer.from([0x05, s05Entries.length]), ...s05Entries);
   }
 
+  // 7. Опциональный хвостовой блок Service 07 (Pending DTC): [0x07, Count, DTC1_BE(2Б), ...]
+  const pendingDtcList = Array.isArray(settings.pendingDtcs) ? settings.pendingDtcs : [];
+  if (pendingDtcList.length > 0) {
+    if (pendingDtcList.length > 16) {
+      throw new Error('Максимальное количество Pending DTC в одном профиле — 16');
+    }
+    const pDtcBuf = Buffer.alloc(2 + pendingDtcList.length * 2);
+    pDtcBuf.writeUInt8(0x07, 0);
+    pDtcBuf.writeUInt8(pendingDtcList.length, 1);
+    pendingDtcList.forEach((codeStr, idx) => {
+      pDtcBuf.writeUInt16BE(encodeDtcToUint16(codeStr), 2 + idx * 2);
+    });
+    chunks.push(pDtcBuf);
+  }
+
+  // 8. Опциональный хвостовой блок Service 0A (Permanent DTC): [0x0A, Count, DTC1_BE(2Б), ...]
+  const permDtcList = Array.isArray(settings.permanentDtcs) ? settings.permanentDtcs : [];
+  if (permDtcList.length > 0) {
+    if (permDtcList.length > 16) {
+      throw new Error('Максимальное количество Permanent DTC в одном профиле — 16');
+    }
+    const permBuf = Buffer.alloc(2 + permDtcList.length * 2);
+    permBuf.writeUInt8(0x0A, 0);
+    permBuf.writeUInt8(permDtcList.length, 1);
+    permDtcList.forEach((codeStr, idx) => {
+      permBuf.writeUInt16BE(encodeDtcToUint16(codeStr), 2 + idx * 2);
+    });
+    chunks.push(permBuf);
+  }
+
   return Buffer.concat(chunks);
 }
 
@@ -981,7 +1011,7 @@ function parseBinaryPayload(buf) {
       dtcs.push(decodeUint16ToDtc(word));
     }
   }
-  
+
   // Проверяем наличие хвостового блока Service 09 (Vehicle Information)
   const service09 = {};
   if (offset + 2 <= buf.length && buf.readUInt8(offset) === 0x09) {
@@ -1057,6 +1087,32 @@ function parseBinaryPayload(buf) {
     }
   }
 
+  // Проверяем наличие хвостового блока Service 07 (Pending DTC)
+  const pendingDtcs = [];
+  if (offset + 2 <= buf.length && buf.readUInt8(offset) === 0x07) {
+    const pCount = buf.readUInt8(offset + 1);
+    offset += 2;
+    for (let d = 0; d < pCount; d++) {
+      if (offset + 2 > buf.length) break;
+      const word = buf.readUInt16BE(offset);
+      offset += 2;
+      pendingDtcs.push(decodeUint16ToDtc(word));
+    }
+  }
+
+  // Проверяем наличие хвостового блока Service 0A (Permanent DTC)
+  const permanentDtcs = [];
+  if (offset + 2 <= buf.length && buf.readUInt8(offset) === 0x0A) {
+    const permCount = buf.readUInt8(offset + 1);
+    offset += 2;
+    for (let d = 0; d < permCount; d++) {
+      if (offset + 2 > buf.length) break;
+      const word = buf.readUInt16BE(offset);
+      offset += 2;
+      permanentDtcs.push(decodeUint16ToDtc(word));
+    }
+  }
+
   return {
     vehicle: { makeCode, model },
     pids,
@@ -1064,7 +1120,9 @@ function parseBinaryPayload(buf) {
     dtcs,
     service09,
     freezeFrame,
-    service05
+    service05,
+    pendingDtcs,
+    permanentDtcs
   };
 
 }
