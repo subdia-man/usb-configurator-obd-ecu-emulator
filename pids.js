@@ -605,9 +605,178 @@ const SERVICE_09_PIDS = [
   }
 ];
 
+const SERVICE_05_SENSORS = [
+  { id: 0x01, hex: '0x01', name: 'Bank 1 — Sensor 1 (до катализатора)' },
+  { id: 0x02, hex: '0x02', name: 'Bank 1 — Sensor 2 (после катализатора)' }
+];
+
+const RAW_SERVICE_05_TIDS = [
+  {
+    tid: 0x01,
+    name: 'Rich to lean sensor threshold voltage',
+    unit: 'В',
+    step: 0.005,
+    decimals: 3,
+    physMin: 0,
+    physMax: 1.275,
+    defaultB1S1: 90,  // 0.450 В
+    defaultB1S2: 90,  // 0.450 В
+    formulaHint: '0.005 · A В',
+    rawToPhys: (raw) => Number((raw * 0.005).toFixed(3)),
+    physToRaw: (phys) => Math.min(255, Math.max(0, Math.round(Number(phys) / 0.005))),
+    formatPhysical: (raw) => `${(raw * 0.005).toFixed(3)} В`
+  },
+  {
+    tid: 0x02,
+    name: 'Lean to rich sensor threshold voltage',
+    unit: 'В',
+    step: 0.005,
+    decimals: 3,
+    physMin: 0,
+    physMax: 1.275,
+    defaultB1S1: 90,  // 0.450 В
+    defaultB1S2: 90,  // 0.450 В
+    formulaHint: '0.005 · A В',
+    rawToPhys: (raw) => Number((raw * 0.005).toFixed(3)),
+    physToRaw: (phys) => Math.min(255, Math.max(0, Math.round(Number(phys) / 0.005))),
+    formatPhysical: (raw) => `${(raw * 0.005).toFixed(3)} В`
+  },
+  {
+    tid: 0x03,
+    name: 'Low sensor voltage for switch time calc',
+    unit: 'В',
+    step: 0.005,
+    decimals: 3,
+    physMin: 0,
+    physMax: 1.275,
+    defaultB1S1: 60,  // 0.300 В
+    defaultB1S2: 60,  // 0.300 В
+    formulaHint: '0.005 · A В',
+    rawToPhys: (raw) => Number((raw * 0.005).toFixed(3)),
+    physToRaw: (phys) => Math.min(255, Math.max(0, Math.round(Number(phys) / 0.005))),
+    formatPhysical: (raw) => `${(raw * 0.005).toFixed(3)} В`
+  },
+  {
+    tid: 0x04,
+    name: 'High sensor voltage for switch time calc',
+    unit: 'В',
+    step: 0.005,
+    decimals: 3,
+    physMin: 0,
+    physMax: 1.275,
+    defaultB1S1: 120, // 0.600 В
+    defaultB1S2: 120, // 0.600 В
+    formulaHint: '0.005 · A В',
+    rawToPhys: (raw) => Number((raw * 0.005).toFixed(3)),
+    physToRaw: (phys) => Math.min(255, Math.max(0, Math.round(Number(phys) / 0.005))),
+    formatPhysical: (raw) => `${(raw * 0.005).toFixed(3)} В`
+  },
+  {
+    tid: 0x05,
+    name: 'Rich to lean sensor switch time',
+    unit: 'мс',
+    step: 4,
+    decimals: 0,
+    physMin: 0,
+    physMax: 1020,
+    defaultB1S1: 18,  // 72 мс (исправный быстрый зонд)
+    defaultB1S2: 45,  // 180 мс (после катализатора медленнее)
+    formulaHint: '4 · A мс',
+    rawToPhys: (raw) => raw * 4,
+    physToRaw: (phys) => Math.min(255, Math.max(0, Math.round(Number(phys) / 4))),
+    formatPhysical: (raw) => `${raw * 4} мс`
+  },
+  {
+    tid: 0x06,
+    name: 'Lean to rich sensor switch time',
+    unit: 'мс',
+    step: 4,
+    decimals: 0,
+    physMin: 0,
+    physMax: 1020,
+    defaultB1S1: 16,  // 64 мс
+    defaultB1S2: 40,  // 160 мс
+    formulaHint: '4 · A мс',
+    rawToPhys: (raw) => raw * 4,
+    physToRaw: (phys) => Math.min(255, Math.max(0, Math.round(Number(phys) / 4))),
+    formatPhysical: (raw) => `${raw * 4} мс`
+  },
+  {
+    tid: 0x07,
+    name: 'Minimum sensor voltage for test cycle',
+    unit: 'В',
+    step: 0.005,
+    decimals: 3,
+    physMin: 0,
+    physMax: 1.275,
+    defaultB1S1: 20,  // 0.100 В
+    defaultB1S2: 110, // 0.550 В (исправный катализатор держит богатую смесь)
+    formulaHint: '0.005 · A В',
+    rawToPhys: (raw) => Number((raw * 0.005).toFixed(3)),
+    physToRaw: (phys) => Math.min(255, Math.max(0, Math.round(Number(phys) / 0.005))),
+    formatPhysical: (raw) => `${(raw * 0.005).toFixed(3)} В`
+  },
+  {
+    tid: 0x08,
+    name: 'Maximum sensor voltage for test cycle',
+    unit: 'В',
+    step: 0.005,
+    decimals: 3,
+    physMin: 0,
+    physMax: 1.275,
+    defaultB1S1: 170, // 0.850 В
+    defaultB1S2: 150, // 0.750 В
+    formulaHint: '0.005 · A В',
+    rawToPhys: (raw) => Number((raw * 0.005).toFixed(3)),
+    physToRaw: (phys) => Math.min(255, Math.max(0, Math.round(Number(phys) / 0.005))),
+    formatPhysical: (raw) => `${(raw * 0.005).toFixed(3)} В`
+  },
+  {
+    tid: 0x09,
+    name: 'Time between sensor transitions',
+    unit: 'мс',
+    step: 4,
+    decimals: 0,
+    physMin: 0,
+    physMax: 1020,
+    defaultB1S1: 110, // 440 мс
+    defaultB1S2: 200, // 800 мс
+    formulaHint: '4 · A мс',
+    rawToPhys: (raw) => raw * 4,
+    physToRaw: (phys) => Math.min(255, Math.max(0, Math.round(Number(phys) / 4))),
+    formatPhysical: (raw) => `${raw * 4} мс`
+  },
+  {
+    tid: 0x0A,
+    name: 'Sensor period',
+    unit: 'мс',
+    step: 10,
+    decimals: 0,
+    physMin: 0,
+    physMax: 2550,
+    defaultB1S1: 95,  // 950 мс (~1 Гц колебания до катализатора)
+    defaultB1S2: 220, // 2200 мс (плавная кривая после катализатора)
+    formulaHint: '10 · A мс',
+    rawToPhys: (raw) => raw * 10,
+    physToRaw: (phys) => Math.min(255, Math.max(0, Math.round(Number(phys) / 10))),
+    formatPhysical: (raw) => `${raw * 10} мс`
+  }
+];
+
+const SERVICE_05_TIDS = RAW_SERVICE_05_TIDS.map((item) => {
+  const hex = '0x' + item.tid.toString(16).toUpperCase().padStart(2, '0');
+  return {
+    ...item,
+    hex,
+    key: `tid = ${hex}`
+  };
+});
+
 if (typeof module !== 'undefined' && module.exports) {
-  module.exports = { SERVICE_01_PIDS: PROCESSED_PIDS, SERVICE_09_PIDS };
+  module.exports = { SERVICE_01_PIDS: PROCESSED_PIDS, SERVICE_09_PIDS, SERVICE_05_SENSORS, SERVICE_05_TIDS };
 } else {
   window.SERVICE_01_PIDS = PROCESSED_PIDS;
   window.SERVICE_09_PIDS = SERVICE_09_PIDS;
+  window.SERVICE_05_SENSORS = SERVICE_05_SENSORS;
+  window.SERVICE_05_TIDS = SERVICE_05_TIDS;
 }
