@@ -11,6 +11,7 @@ const {
   SERVICE_06_PRESETS
 } = require('./pids');
 const { VEHICLE_CATALOG, encodeModelAscii8 } = require('./vehicles');
+const net = require('net');
 
 let mainWindow;
 let activePort = null; // Текущее активное соединение с МК
@@ -186,53 +187,120 @@ function sendCommandAndWaitResponse(port, txPacket, timeoutMs = 1500) {
   });
 }
 
+// Обёртка над TCP-сокетом, совместимая по интерфейсу с SerialPort для протокола 0xAA..0x06
+function createWifiTransport(host, portNum, timeoutMs = 2500) {
+  return new Promise((resolve, reject) => {
+    const socket = new net.Socket();
+    socket.setNoDelay(true);
+
+    let connected = false;
+    const wrapper = {
+      isOpen: false,
+      write(data, cb) {
+        if (!wrapper.isOpen) {
+          if (cb) cb(new Error('Wi-Fi сокет закрыт'));
+          return;
+        }
+        socket.write(data, cb);
+      },
+      close(cb) {
+        wrapper.isOpen = false;
+        socket.destroy();
+        if (cb) cb();
+      },
+      on(event, handler) {
+        socket.on(event, handler);
+      },
+      removeListener(event, handler) {
+        socket.removeListener(event, handler);
+      }
+    };
+
+    const timer = setTimeout(() => {
+      if (!connected) {
+        socket.destroy();
+        reject(new Error(`Таймаут подключения по Wi-Fi к ${host}:${portNum}`));
+      }
+    }, timeoutMs);
+
+    socket.connect(portNum, host, () => {
+      connected = true;
+      wrapper.isOpen = true;
+      clearTimeout(timer);
+      resolve(wrapper);
+    });
+
+    socket.on('error', (err) => {
+      clearTimeout(timer);
+      wrapper.isOpen = false;
+      if (!connected) {
+        reject(new Error(`Ошибка Wi-Fi (${host}:${portNum}): ${err.message}`));
+      }
+    });
+  });
+}
+
 // 1. Подключение: отправка [0xAA, 0x00, 0x06], ожидание [0xAA, 0x00, 0x06]
-ipcMain.handle('connect-device', async (_event, { portPath, baudRate }) => {
+// 1. Подключение (USB COM-порт или Wi-Fi TCP): отправка [0xAA, 0x00, 0x06], ожидание [0xAA, 0x00, 0x06]
+ipcMain.handle('connect-device', async (_event, params) => {
   if (activePort && activePort.isOpen) {
     return { success: true };
   }
 
-  const port = new SerialPort({
-    path: portPath,
-    baudRate: Number(baudRate),
-    autoOpen: false
-  });
+  const mode = params.mode || 'usb';
+  let transport = null;
 
   try {
-    await new Promise((resolve, reject) => {
-      port.open((err) => (err ? reject(new Error(`Не удалось открыть порт: ${err.message}`)) : resolve()));
-    });
+    if (mode === 'wifi') {
+      const host = String(params.wifiHost || '').trim();
+      const tcpPort = Number(params.wifiPort) || 8888;
+      if (!host) {
+        return { success: false, error: 'Укажите IP-адрес RF-Bridge (например, 192.168.1.50)' };
+      }
+      transport = await createWifiTransport(host, tcpPort, 2500);
+    } else {
+      const port = new SerialPort({
+        path: params.portPath,
+        baudRate: Number(params.baudRate),
+        autoOpen: false
+      });
+      await new Promise((resolve, reject) => {
+        port.open((err) => (err ? reject(new Error(`Не удалось открыть порт: ${err.message}`)) : resolve()));
+      });
+      transport = port;
+    }
 
     // Глобальный перехват всех входящих байт от МК для монитора шины
-    port.on('data', (rawChunk) => {
+    transport.on('data', (rawChunk) => {
       logSerialTraffic('RX', rawChunk);
     });
 
-    // Отслеживаем физическое отдергивание кабеля USB
-    port.on('close', () => {
-      if (activePort === port) {
+    // Отслеживаем обрыв USB-кабеля или Wi-Fi соединения
+    transport.on('close', () => {
+      if (activePort === transport) {
         activePort = null;
         if (mainWindow && !mainWindow.isDestroyed()) {
-          mainWindow.webContents.send('device-disconnected', 'Соединение с COM-портом потеряно');
+          const msg = mode === 'wifi' ? 'Wi-Fi соединение с эмулятором разорвано' : 'Соединение с COM-портом потеряно';
+          mainWindow.webContents.send('device-disconnected', msg);
         }
       }
     });
 
     const pingPacket = Buffer.from([0xAA, 0x00, 0x06]);
-    const response = await sendCommandAndWaitResponse(port, pingPacket, 1500);
+    const response = await sendCommandAndWaitResponse(transport, pingPacket, 2000);
 
     if (response[1] === 0x00) {
-      activePort = port;
+      activePort = transport;
       return { success: true };
     } else if (response[1] === 0xFF) {
-      port.close();
+      transport.close();
       return { success: false, error: 'Микроконтроллер отклонил подключение (0xAA, 0xFF, 0x06)' };
     } else {
-      port.close();
+      transport.close();
       return { success: false, error: `Неизвестный код статуса от МК: 0x${response[1].toString(16).toUpperCase()}` };
     }
   } catch (err) {
-    if (port.isOpen) port.close();
+    if (transport && transport.isOpen) transport.close();
     activePort = null;
     return { success: false, error: err.message };
   }
