@@ -306,39 +306,31 @@ ipcMain.handle('connect-device', async (_event, params) => {
   }
 });
 
-// 2. Отключение: отправка [0xAA, 0xFF, 0x06], ожидание [0xAA, 0x00, 0x06] (OK) или [0xAA, 0xFF, 0x06] (Fail)
+// 2. Отключение: отправка [0xAA, 0xFF, 0x06] и гарантированное закрытие канала (USB или Wi-Fi)
 ipcMain.handle('disconnect-device', async () => {
-  if (!activePort || !activePort.isOpen) {
-    activePort = null;
+  const transportToClose = activePort;
+  if (!transportToClose) {
     return { success: true };
   }
 
   try {
     const disconnectPacket = Buffer.from([0xAA, 0xFF, 0x06]);
-    const response = await sendCommandAndWaitResponse(activePort, disconnectPacket, 1500);
-
-    if (response[1] === 0x00) {
-      const portToClose = activePort;
-      activePort = null;
-      await new Promise((resolve) => portToClose.close(() => resolve()));
-      return { success: true };
-    } else if (response[1] === 0xFF) {
-      // МК ответил Fail — порт НЕ закрываем, остаемся на связи
-      return {
-        success: false,
-        busy: true,
-        error: 'Микроконтроллер не может разорвать соединение в данный момент (получен статус Fail: 0xAA, 0xFF, 0x06)'
-      };
-    } else {
-      return {
-        success: false,
-        error: `Неожиданный ответ при отключении: 0x${response[1].toString(16).toUpperCase()}`
-      };
+    // Пытаемся вежливо завершить сессию с МК, но не блокируем выход при таймауте или эхе
+    await sendCommandAndWaitResponse(transportToClose, disconnectPacket, 500).catch(() => {});
+  } finally {
+    activePort = null;
+    if (typeof transportToClose.destroy === 'function' && !transportToClose.isOpen) {
+      // Это Wi-Fi TCP-сокет (net.Socket)
+      transportToClose.destroy();
+    } else if (transportToClose.isOpen) {
+      // Это USB SerialPort
+      await new Promise((resolve) => transportToClose.close(() => resolve()));
     }
-  } catch (err) {
-    return { success: false, error: `Ошибка при разрыве связи: ${err.message}` };
   }
+
+  return { success: true };
 });
+
 
 // 3. Сохранение JSON-конфигурации
 ipcMain.handle('save-json', async (_event, settings) => {
