@@ -1973,33 +1973,34 @@ function renderEcuCatalogModal(slots) {
   listDiv.className = 'slot-list';
 
   slots.forEach((slot) => {
-    const makeObj = VEHICLES.find((v) => v.code === slot.makeCode);
-    const makeCodeHex = '0x' + slot.makeCode.toString(16).toUpperCase().padStart(2, '0');
-    const makeTitle = makeObj ? makeObj.make : `Unknown Make (${makeCodeHex})`;
+  const makeObj = VEHICLES.find((v) => v.code === slot.makeCode);
+  const makeCodeHex = '0x' + slot.makeCode.toString(16).toUpperCase().padStart(2, '0');
+  const makeTitle = makeObj ? makeObj.make : `Unknown Make (${makeCodeHex})`;
+  const displaySlotNum = slot.slotIndex + 1;
 
-    const itemEl = document.createElement('div');
-    itemEl.className = 'slot-item';
-    itemEl.innerHTML = `
-      <div class="slot-main">
-        <span class="slot-idx">SLOT #${slot.slotIndex}</span>
-        <div>
-          <div class="slot-title">${makeTitle} — ${slot.model}</div>
-          <div class="hint">Код марки: ${makeCodeHex} • Модель ASCII: "${slot.model}"</div>
-        </div>
+  const itemEl = document.createElement('div');
+  itemEl.className = 'slot-item';
+  itemEl.innerHTML = `
+    <div class="slot-main">
+      <span class="slot-idx">SLOT #${displaySlotNum}</span>
+      <div>
+        <div class="slot-title">${makeTitle} — ${slot.model}</div>
+        <div class="hint">Код марки: ${makeCodeHex} • Модель ASCII: "${slot.model}"</div>
       </div>
-      <div style="text-align: right;">
-        <div class="slot-meta" style="font-weight: 700;">UID: ${slot.uidHex}</div>
-        <div class="hint" style="font-family: monospace;">RSV: [${slot.reservedHex}]</div>
-      </div>
-    `;
+    </div>
+    <div style="text-align: right;">
+      <div class="slot-meta" style="font-weight: 700;">UID: ${slot.uidHex}</div>
+      <div class="hint" style="font-family: monospace;">RSV: [${slot.reservedHex}]</div>
+    </div>
+  `;
 
-    itemEl.addEventListener('click', () => {
-      ecuCatalogModal.classList.remove('open');
-      downloadSelectedSlot(slot);
-    });
-
-    listDiv.appendChild(itemEl);
+  itemEl.addEventListener('click', () => {
+    ecuCatalogModal.classList.remove('open');
+    downloadSelectedSlot(slot);
   });
+
+  listDiv.appendChild(itemEl);
+});
 
   ecuCatalogBody.innerHTML = '';
   ecuCatalogBody.appendChild(listDiv);
@@ -2009,7 +2010,7 @@ function renderEcuCatalogModal(slots) {
 async function downloadSelectedSlot(slot) {
   setTransferButtonsDisabled(true);
   setProgress(0);
-  setStatus(`Скачивание SLOT #${slot.slotIndex} (${slot.model}) из Flash ЭБУ...`);
+  setStatus(`Скачивание SLOT #${slot.slotIndex + 1} (${slot.model}) из Flash ЭБУ...`);
 
   try {
     const result = await window.api.downloadEcuSlot(slot.slotIndex);
